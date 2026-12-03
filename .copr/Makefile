@@ -12,10 +12,17 @@ srpm:
 	    --exclude='.hg' \
 	    --exclude='.cache' \
 	    --exclude='.zig-cache' \
+	    --exclude='.mypy_cache' \
+	    --exclude='.ruff_cache' \
+	    --exclude='.trash' \
+	    --exclude='.workbuddy-ai' \
+	    --exclude='.claude' \
 	    --exclude='zig-out' \
 	    --exclude='dist' \
 	    --exclude='tmux' \
+	    --exclude='tools/unicode_cache' \
 	    --exclude='*.tar.gz' \
+	    --exclude='*.rpm' \
 	    --transform 's,^\.,$(NAME)-$(VERSION),' \
 	    -czf "$$TMP_DIR/$(NAME)-$(VERSION).tar.gz" . && \
 	rpmbuild -bs \

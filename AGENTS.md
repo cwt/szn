@@ -49,7 +49,7 @@ exists in both releases, and put anything genuinely version-specific in
 - Subsystems in directories: `src/tty/`, `src/server/`, `src/client/`, `src/cmd/`.
 - Core modules at `src/` root: `grid.zig`, `input.zig`, `screen.zig`, `session.zig`, `window.zig`, etc.
 - `src/main.zig` entry point.
-- `src/compat.zig` — cross-toolchain shims only (see below).
+- `src/compat.zig` — cross-toolchain and Linux-libc compatibility shims (see below).
 
 ### Cross-version compatibility
 szn builds on Zig 0.16.0 **and** 0.17.0 from one source tree. Two rules:
@@ -73,6 +73,7 @@ Portable spellings already in use:
 | `std.ascii.indexOfIgnoreCase` | `compat.indexOfIgnoreCase` |
 | `[_]T{v} ** N` array repetition | `std.mem.zeroes` / comptime `@memset` |
 | `.Debug` optimize tag | `compat.is_debug_build` |
+| `std.c.tcgetattr` / `std.posix.tcgetattr` & `tcsetattr` | `compat.tcgetattr` / `compat.tcsetattr` (raw Linux `TCGETS`/`TCSETS`; avoids 16B glibc `termios` stack overflow under `link_libc`) |
 
 `zig build test` must pass on both toolchains with zero failures. Verify with a clean
 cache and a release build, using a separate cache per toolchain:

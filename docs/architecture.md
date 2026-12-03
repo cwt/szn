@@ -18,7 +18,7 @@ sources:
 verified: machine-confirmed
 stale_after: 2027-01-01T00:00:00Z
 tags: [architecture, overview, server, client, process-model]
-timestamp: 2026-11-27T03:07:00Z
+timestamp: 2026-12-03T08:12:00Z
 ---
 
 # Architecture Overview
@@ -158,11 +158,11 @@ calls `exec(server)` and returns a `DispatchResult`
   `options`, `cfg`, `layout`, `choose`, `mode_copy`, `clock`, `buffer`,
   `format`, `status`, `thai`, `socket_path`, `log`, `integration`,
   `bench_exports`, `compat`
-  (cross-toolchain shims for Zig 0.16/0.17 — see
+  (cross-toolchain shims for Zig 0.16/0.17 and safe raw Linux termios ioctls — see
   [Zig version compatibility](https://github.com/cwt/szn/blob/main/README.md#zig-version-compatibility)).
 - `src/server/` — `server`, `loop`, `protocol`, `socket`, `pty`,
   `message_reader`, `dispatch`, `render`.
-- `src/client/` — `client`, `connect`, `raw` (termios raw mode).
+- `src/client/` — `client`, `connect`, `raw` (termios raw mode via `compat`).
 - `src/tty/` — `tty`, `tty_key` (byte→`Event` incl. SGR mouse), `fd_writer`.
 
 ## Design principles (from `AGENTS.md`)

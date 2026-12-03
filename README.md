@@ -152,7 +152,7 @@ All core development phases (Phases 0 to 11) are fully implemented and complete.
 - Standard VT100 wrap-pending and Background Color Erase (BCE) support for accurate rendering.
 - Full multi-pane layouts (including mouse drag-to-resize on split borders), interactive copy mode, status bars, and config parsing (`.szn.conf`).
 - **Advanced Text Reflow** — automatically rewraps text on pane resizing, respecting CJK characters, combining marks, and Thai & Lao cluster integrity (including an $O(1)$ syllable backtracking algorithm). See [docs/text_reflow.md](docs/text_reflow.md) for full design details.
-- **1,137 unit and integration tests, all passing on Zig 0.16.0 and 0.17.1.**
+- **1,140 unit and integration tests, all passing on Zig 0.16.0 and 0.17.1.**
 
 > **Running the suite:** `zig build test`. The `detectNested` test skips
 > itself when run inside an szn pane (`SZN` set), so expect one skip there.
@@ -165,7 +165,7 @@ szn is designed to be lean:
 - **Startup (cold):** ~6.6 ms (`tmux`: ~7.4 ms; 1.12× faster on x86-64 Linux).
 - **Memory:** ~2.4 MB RSS idle — `szn` uses ~2,384 kB vs `tmux`'s ~4,292 kB (-44.5%), and ~3,072 kB vs ~4,456 kB (-31.1%) across 5 windows / 50 panes.
 - **Session create/destroy:** ~7.4 ms (`tmux`: ~9.6 ms; 1.30× faster).
-- **Binary size:** 1,079,152 bytes stripped (~1,054 KB, x86-64 Linux) with Zig 0.17.1.
+- **Binary size:** 1,079,104 bytes stripped (~1,054 KB, x86-64 Linux) with Zig 0.17.1.
 
 Hyperfine-based macrobenchmarks are included at [`bench.sh`](bench.sh) and [`tools/bench_throughput.sh`](tools/bench_throughput.sh), alongside an algorithmic microbenchmark suite via `zig build bench` ([`tools/bench_algo.zig`](tools/bench_algo.zig)).
 
@@ -220,10 +220,10 @@ a small shim module at `src/compat.zig`.
 | `[_]T{v} ** N` array repetition | `std.mem.zeroes` / comptime `@memset` |
 | `.Debug` optimize tag | `compat.is_debug_build` |
 | `Build.build_root` | `Build.root` (selected via `@hasField`) |
-| `std.c.tcgetattr` / `tcsetattr` | `std.posix.tcgetattr` / `tcsetattr` (avoids 0.17 miscompilation) |
+| `std.c.tcgetattr` / `std.posix.tcgetattr` & `tcsetattr` | `compat.tcgetattr` / `compat.tcsetattr` (raw Linux `TCGETS`/`TCSETS` ioctls; avoids 16B glibc `termios` stack overflow under `link_libc`, delegates to `std.posix` elsewhere) |
 
 Both toolchains are verified locally: `zig build test -Doptimize=ReleaseFast`
-reports **1,137/1,137 passing on 0.16.0 and on 0.17.1** from a clean cache.
+reports **1,140/1,140 passing on 0.16.0 and on 0.17.1** from a clean cache.
 
 > **Testing note.** Zig 0.17's `std.testing.allocator` is a non-reusing
 > `SafeAllocator`, so a use-after-free in a test that passes silently on 0.16
@@ -232,7 +232,7 @@ reports **1,137/1,137 passing on 0.16.0 and on 0.17.1** from a clean cache.
 
 > **Maintenance note.** Zig 0.17 marks the old `.Debug` / `OptimizeMode`
 > spellings as deprecated ("to be removed after 0.18.0"), so a future 0.18 bump
-> will need the two `@hasField` gates in `build.zig` revisited.
+> will need the `@hasField` gates in `build.zig` revisited.
 > `src/compat.zig` is the single place to extend for the next toolchain.
 
 ## Usage

@@ -9,7 +9,7 @@ sources:
 verified: machine-confirmed
 stale_after: 2026-12-31T00:00:00Z
 tags: [progress, roadmap, parity, milestones]
-timestamp: 2026-11-27T03:07:00Z
+timestamp: 2026-12-03T08:12:00Z
 ---
 
 # szn — Functional Clone Progress
@@ -17,7 +17,7 @@ timestamp: 2026-11-27T03:07:00Z
 Track progress toward a fully functional tmux clone.
 Based on code audit as of 2026-06-21.
 
-## Current State: 1,137 tests, v0.13.0 release. Dual Zig 0.16/0.17 toolchain support from a single source tree (including `std.posix` termios compatibility), end-to-end OSC 8 hyperlinks with per-screen storage (`src/hyperlink.zig`), merged-screen re-emission, and bare left-click `xdg-open`, 5-phase algorithmic performance architecture overhaul (O(N) text reflow with Tier A/B fast paths, head-offset `io.ByteQueue` & `MessageReader`, O(1) sixel refcount guards and per-pane containment table, bounded 64 KiB PTY drain, 100 ms `tcgetpgrp` throttle, diff-guarded split borders, O(H) region rotation, and 2-level BMP `charWidth` lookup table), `zig build bench` microbenchmark harness (`tools/bench_algo.zig`), mouse drag-to-resize on interior split borders, 10 ms default `escape-time`, custom title preservation + `ESC k` support (#563), `runServerDaemon` initial-session race fix (#566), isolated `bench.sh` parity (#567), lifecycle memory reclamation (#542), Lao script reflow, RPM packaging, hot-path batch parsing (`advanceBatch`, `writeStr`), VS16 emoji presentation width (`variation-selector-always-wide`), hardened Sixel engine, and 577 bug tracker entries with 0 open (#1–#300, #303–#579).
+## Current State: 1,140 tests, v0.13.1 release. Dual Zig 0.16/0.17 toolchain support from a single source tree (including safe raw Linux `TCGETS`/`TCSETS` termios wrappers in `src/compat.zig`), end-to-end OSC 8 hyperlinks with per-screen storage (`src/hyperlink.zig`), merged-screen re-emission, and bare left-click `xdg-open`, 5-phase algorithmic performance architecture overhaul (O(N) text reflow with Tier A/B fast paths, head-offset `io.ByteQueue` & `MessageReader`, O(1) sixel refcount guards and per-pane containment table, bounded 64 KiB PTY drain, 100 ms `tcgetpgrp` throttle, diff-guarded split borders, O(H) region rotation, and 2-level BMP `charWidth` lookup table), `zig build bench` microbenchmark harness (`tools/bench_algo.zig`), mouse drag-to-resize on interior split borders, 10 ms default `escape-time`, custom title preservation + `ESC k` support (#563), `runServerDaemon` initial-session race fix (#566), isolated `bench.sh` parity (#567), lifecycle memory reclamation (#542), Lao script reflow, RPM packaging, hot-path batch parsing (`advanceBatch`, `writeStr`), VS16 emoji presentation width (`variation-selector-always-wide`), hardened Sixel engine, and 577 bug tracker entries with 0 open (#1–#300, #303–#579).
 
 Thai & Lao text rendering & reflow correctness sweep (#502–#505, SARA AM diff-cache cluster repair): compound-vowel cluster integrity (`เ-าะ` patterns no longer split at reflow boundaries), atomic state transitions for runtime `libthai` loading in `src/thai.zig`, and two-way SARA AM diff repair (`Display.renderContent` pre-pass covering Thai `U+0E33` and Lao `U+0EB3` with deduplicated `resolveCell` and isolated `thai.isSaraAm`).
 
@@ -25,12 +25,14 @@ Thai & Lao text rendering & reflow correctness sweep (#502–#505, SARA AM diff-
 and 0.17.x** from one source tree. Zig 0.17 removed or renamed a number of std
 APIs; each was replaced with a spelling that exists in *both* releases
 (`bufPrintSentinel`, `meta.fieldNames`, `mem.zeroes`, `allocSentinel`,
-`ascii.eqlIgnoreCase`, `= .empty`, `std.posix.tcgetattr`/`tcsetattr`), and the
-cases with no shared form (`Allocator.dupeZ`, `std.ascii.indexOfIgnoreCase`)
-plus the optimize-tag check were routed through `src/compat.zig`. The only
+`ascii.eqlIgnoreCase`, `= .empty`), and the cases needing shared shims
+(`Allocator.dupeZ`, `std.ascii.indexOfIgnoreCase`, optimize-tag checks,
+`monotonicNs`, and safe `tcgetattr`/`tcsetattr` issuing raw Linux
+`TCGETS`/`TCSETS` ioctls to avoid glibc's 60B vs Zig's 44B `termios` stack
+overflow under `link_libc`) were routed through `src/compat.zig`. The only
 comptime version branches are `@hasField` gates in `build.zig`
 (`Build.build_root`, `.Debug` tag, `Build.args`).
-`zig build test` passes **1,137/1,137 on 0.16.0 and on 0.17.1** (re-verified 2026-11-27 with `-Doptimize=ReleaseFast` on a clean cache).
+`zig build test` passes **1,140/1,140 on 0.16.0 and on 0.17.1** (re-verified 2026-12-03 with `-Doptimize=ReleaseFast` on a clean cache).
 
 ---
 
@@ -51,7 +53,7 @@ comptime version branches are `@hasField` gates in `build.zig`
 | 10 | Commands | ✅ Done | ~74 | All 49 commands registered in `CMD_TABLE` (including set-window-option / setw, copy-mode, paste-buffer, find-window, show-messages, and list-keys) |
 | 11 | Full Integration | ✅ Done | ~30 | integration.zig integration test suite complete |
 
-**Total: 1,137 / 1,137 tests passing (verified 2026-11-27, Zig 0.16.0 and 0.17.1, `-Doptimize=ReleaseFast`; `detectNested` self-skips inside szn). All Phases 0–11 fully complete.**
+**Total: 1,140 / 1,140 tests passing (verified 2026-12-03, Zig 0.16.0 and 0.17.1, `-Doptimize=ReleaseFast`; `detectNested` self-skips inside szn). All Phases 0–11 fully complete.**
 
 > The per-phase **Tests** column above is a snapshot taken when each phase
 > landed, not a partition of the current total — later phases and audit sweeps
