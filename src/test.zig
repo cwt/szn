@@ -18,6 +18,7 @@ comptime {
     // therefore need a fresh DebugAllocator budget (the full suite otherwise
     // exhausts the allocator's retained metadata before they run).
     _ = @import("status_click_test.zig");
+    _ = @import("compat.zig");
     _ = @import("colour.zig");
     _ = @import("io.zig");
     _ = @import("grid.zig");
