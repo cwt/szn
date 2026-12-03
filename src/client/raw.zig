@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = std.c;
+const compat = @import("../compat.zig");
 
 pub const Error = error{
     GetAttrFailed,
@@ -28,16 +29,18 @@ pub const RawTerminal = struct {
     original: std.posix.termios = undefined,
 
     pub fn init(fd: i32) Error!RawTerminal {
-        // std.posix, not std.c: Zig 0.17 miscompiles the std.c termios pattern
-        // and passes fd 0 to tcsetattr.
-        const original = std.posix.tcgetattr(fd) catch return error.GetAttrFailed;
+        // compat, not std.posix: with link_libc, posix.tc* resolve to the
+        // real glibc functions, but Zig's linux.termios is 44 bytes
+        // (NCCS=19) while glibc's is 60 (NCCS=32), so glibc writes 16 bytes
+        // past the buffer and smashes the stack. compat issues raw ioctls.
+        const original = compat.tcgetattr(fd) catch return error.GetAttrFailed;
         return RawTerminal{ .fd = fd, .original = original };
     }
 
     pub fn deinit(self: *RawTerminal) void {
         // TCSANOW, not FLUSH: discarding pending output on restore could eat
         // the tail of whatever was on screen when szn exits (bug #389).
-        std.posix.tcsetattr(self.fd, .NOW, self.original) catch {};
+        compat.tcsetattr(self.fd, .NOW, self.original) catch {};
     }
 
     pub fn setRaw(self: *RawTerminal) Error!void {
@@ -52,7 +55,7 @@ pub const RawTerminal = struct {
         raw.cflag.PARENB = false;
         raw.cc[VMIN] = 1;
         raw.cc[VTIME] = 0;
-        std.posix.tcsetattr(self.fd, .NOW, raw) catch return error.SetRawFailed;
+        compat.tcsetattr(self.fd, .NOW, raw) catch return error.SetRawFailed;
     }
 };
 

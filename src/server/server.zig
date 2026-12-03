@@ -4637,13 +4637,15 @@ test "send-prefix forwards C-b to inner process" {
 
     // Put slave in raw mode so read() doesn't wait for newline.
     {
-        // std.posix, not std.c: Zig 0.17 miscompiles the std.c variant and
-        // passes fd 0 to tcsetattr (see the DSR-test fix in input.zig).
-        var term = std.posix.tcgetattr(slave_fd) catch return;
+        // compat, not std.posix: with link_libc, posix.tc* resolve to the
+        // real glibc functions, but Zig's linux.termios is 44 bytes
+        // (NCCS=19) while glibc's is 60 (NCCS=32), so glibc writes 16 bytes
+        // past the buffer and smashes the stack. compat issues raw ioctls.
+        var term = compat.tcgetattr(slave_fd) catch return;
         term.lflag.ICANON = false;
         term.lflag.ECHO = false;
         term.oflag.OPOST = false;
-        std.posix.tcsetattr(slave_fd, .FLUSH, term) catch {};
+        compat.tcsetattr(slave_fd, .FLUSH, term) catch {};
     }
 
     // Feed C-b C-b — first enters prefix mode, second invokes send-prefix.

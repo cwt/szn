@@ -1,5 +1,6 @@
 const std = @import("std");
 const testing = std.testing;
+const compat = @import("compat.zig");
 const screen_mod = @import("screen.zig");
 const Screen = screen_mod.Screen;
 const key = @import("key.zig");
@@ -2087,15 +2088,17 @@ const VTIME: usize = switch (@import("builtin").os.tag) {
 };
 
 fn setRaw(fd: i32) void {
-    // std.posix, not std.c: Zig 0.17 miscompiles the std.c.tcgetattr/tcsetattr
-    // pattern below (it passes fd 0 to tcsetattr), which hangs this test.
-    var raw = std.posix.tcgetattr(fd) catch return;
+    // compat, not std.posix: with link_libc, posix.tc* resolve to the real
+    // glibc functions, but Zig's linux.termios is 44 bytes (NCCS=19) while
+    // glibc's is 60 (NCCS=32), so glibc writes 16 bytes past the buffer and
+    // smashes the stack. compat issues raw ioctls.
+    var raw = compat.tcgetattr(fd) catch return;
     raw.iflag = .{ .BRKINT = true };
     raw.lflag = .{};
     raw.oflag = .{};
     raw.cc[VMIN] = 1;
     raw.cc[VTIME] = 0;
-    std.posix.tcsetattr(fd, .FLUSH, raw) catch {};
+    compat.tcsetattr(fd, .FLUSH, raw) catch {};
 }
 
 test "input test helper VMIN and VTIME match the target platform — bug #497" {

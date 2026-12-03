@@ -182,13 +182,16 @@ pub const Pty = struct {
             // is converted to \r\n before reaching the master.  openpty()
             // leaves c_oflag=0 which disables this conversion.
             {
-                // std.posix, not std.c: Zig 0.17 miscompiles the std.c
-                // termios pattern (passes fd 0 to tcsetattr).
-                if (std.posix.tcgetattr(0)) |got| {
+                // compat, not std.posix: with link_libc, posix.tc* resolve
+                // to the real glibc functions, but Zig's linux.termios is
+                // 44 bytes (NCCS=19) while glibc's is 60 (NCCS=32), so glibc
+                // writes 16 bytes past the buffer and smashes the stack
+                // (riscv64 Release SIGSEGV/SIGILL). compat issues raw ioctls.
+                if (compat.tcgetattr(0)) |got| {
                     var term = got;
                     term.oflag.OPOST = true;
                     term.oflag.ONLCR = true;
-                    std.posix.tcsetattr(0, .FLUSH, term) catch {};
+                    compat.tcsetattr(0, .FLUSH, term) catch {};
                 } else |_| {}
             }
 
