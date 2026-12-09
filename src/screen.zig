@@ -115,8 +115,14 @@ pub const Screen = struct {
     hyperlinks: hyperlink.Store = undefined,
     cursor: Cursor = .{},
     saved_cursor: ?Cursor = null,
+    /// Rendition + origin saved by DECSC alongside the cursor (bug #589):
+    /// tmux's input_save_state copies the full cell and the mode word.
+    saved_cell: ?Cell = null,
+    saved_origin: bool = false,
     alt_cursor: Cursor = .{},
     alt_saved_cursor: ?Cursor = null,
+    alt_saved_cell: ?Cell = null,
+    alt_saved_origin: bool = false,
     mode: Mode = .{},
     scroll_region: ?[2]u32 = null,
     alt_scroll_region: ?[2]u32 = null,
@@ -1635,11 +1641,17 @@ pub const Screen = struct {
 
     pub fn saveCursor(self: *Screen) void {
         self.saved_cursor = self.cursor;
+        self.saved_cell = self.cur_cell;
+        self.saved_origin = self.mode.origin;
     }
 
     pub fn restoreCursor(self: *Screen) void {
         if (self.saved_cursor) |saved| {
             self.cursor = saved;
+            // DECSC/DECRC also restore the rendition and origin mode
+            // (bug #589, matching tmux input_save/restore_state).
+            if (self.saved_cell) |cell| self.cur_cell = cell;
+            self.mode.origin = self.saved_origin;
             self.dirty = true;
         }
     }
@@ -1773,6 +1785,8 @@ pub const Screen = struct {
         }
         self.cursor = .{};
         self.saved_cursor = null;
+        self.saved_cell = null;
+        self.saved_origin = false;
         self.mode = .{};
         self.scroll_region = null;
         self.alt_scroll_region = null;
@@ -1791,6 +1805,8 @@ pub const Screen = struct {
         }
         self.alt_cursor = .{};
         self.alt_saved_cursor = null;
+        self.alt_saved_cell = null;
+        self.alt_saved_origin = false;
         self.alt_scroll_region = null;
         self.copy_mode = null;
         self.grid.clear();
@@ -1840,6 +1856,10 @@ pub const Screen = struct {
             var opt_saved = self.alt_saved_cursor;
             std.mem.swap(?Cursor, &self.saved_cursor, &opt_saved);
             self.alt_saved_cursor = opt_saved;
+            var opt_saved_cell = self.alt_saved_cell;
+            std.mem.swap(?Cell, &self.saved_cell, &opt_saved_cell);
+            self.alt_saved_cell = opt_saved_cell;
+            std.mem.swap(bool, &self.saved_origin, &self.alt_saved_origin);
             std.mem.swap(?[2]u32, &self.scroll_region, &self.alt_scroll_region);
         } else if (!enable and self.alt_grid != null) {
             var saved = self.alt_grid.?;
@@ -1858,11 +1878,17 @@ pub const Screen = struct {
             var opt_saved = self.alt_saved_cursor;
             std.mem.swap(?Cursor, &self.saved_cursor, &opt_saved);
             self.alt_saved_cursor = opt_saved;
+            var opt_saved_cell = self.alt_saved_cell;
+            std.mem.swap(?Cell, &self.saved_cell, &opt_saved_cell);
+            self.alt_saved_cell = opt_saved_cell;
+            std.mem.swap(bool, &self.saved_origin, &self.alt_saved_origin);
             std.mem.swap(?[2]u32, &self.scroll_region, &self.alt_scroll_region);
             self.alt_scroll_region = null;
 
             self.alt_cursor = .{};
             self.alt_saved_cursor = null;
+            self.alt_saved_cell = null;
+            self.alt_saved_origin = false;
 
             // Bug #298: the alt screen's sixel images are now unreferenced (their
             // marker cells were freed above). Free them so they can't be re-emitted
@@ -2619,6 +2645,40 @@ test "useAltScreen saves and restores cursor" {
     try testing.expect(screen.saved_cursor != null);
     try testing.expectEqual(@as(u32, 10), screen.saved_cursor.?.x);
     try testing.expectEqual(@as(u32, 5), screen.saved_cursor.?.y);
+}
+
+test "saveCursor/restoreCursor round-trips rendition and origin mode — bug #589" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+
+    // Save under bold/red with origin mode on.
+    screen.setOriginMode(true);
+    screen.cursor.x = 3;
+    screen.cursor.y = 4;
+    screen.cur_cell.attr.bold = true;
+    screen.cur_cell.fg = Colour.fromIndexed(1);
+    screen.saveCursor();
+
+    // Mutate rendition and origin, move the cursor.
+    screen.cur_cell.attr.bold = false;
+    screen.cur_cell.fg = Colour.fromIndexed(2);
+    screen.setOriginMode(false);
+    screen.cursor.x = 10;
+    screen.cursor.y = 12;
+
+    screen.restoreCursor();
+    try testing.expectEqual(@as(u32, 3), screen.cursor.x);
+    try testing.expectEqual(@as(u32, 4), screen.cursor.y);
+    try testing.expect(screen.cur_cell.attr.bold);
+    try testing.expectEqual(Colour.fromIndexed(1), screen.cur_cell.fg);
+    try testing.expect(screen.mode.origin);
+
+    // The saved rendition also survives an alt-screen round-trip.
+    try screen.useAltScreen(true);
+    screen.cur_cell.attr.bold = false;
+    try screen.useAltScreen(false);
+    try testing.expect(screen.saved_cell != null);
+    try testing.expect(screen.saved_cell.?.attr.bold);
 }
 
 test "scrollUp and scrollDown respect scroll region" {
