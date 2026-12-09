@@ -407,12 +407,14 @@ pub const Window = struct {
 
     pub fn rotatePanes(self: *Window) Error!void {
         if (self.panes.items.len > 1) {
+            // Rotate the fallible tree first (bug #622): if it fails, both
+            // structures stay untouched instead of desyncing permanently.
+            try self.layout.rotatePanes();
             const first = self.panes.items[0];
             for (0..self.panes.items.len - 1) |i| {
                 self.panes.items[i] = self.panes.items[i + 1];
             }
             self.panes.items[self.panes.items.len - 1] = first;
-            self.layout.rotatePanes();
             try self.resize(self.width, self.height);
         }
     }
@@ -783,6 +785,27 @@ test "rotatePanes rotates layout tree leaves — bug #232" {
     try testing.expectEqual(pane1, window.panes.items[1]);
     try testing.expectEqual(pane2, window.layout.root.split.a.leaf);
     try testing.expectEqual(pane1, window.layout.root.split.b.leaf);
+}
+
+test "rotatePanes failure leaves list and tree untouched — bug #622" {
+    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    defer window.deinit(testing.allocator);
+
+    const pane1 = window.panes.items[0];
+    const pane2 = try window.splitPane(testing.allocator, pane1, false, 0.5);
+
+    // Fail the layout tree rotation's first allocation: the error must
+    // propagate with BOTH orders unchanged (previously the list rotated
+    // first and the tree failure was swallowed — permanent desync).
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    window.layout.allocator = failing.allocator();
+    try testing.expectError(error.OutOfMemory, window.rotatePanes());
+    window.layout.allocator = testing.allocator;
+
+    try testing.expectEqual(pane1, window.panes.items[0]);
+    try testing.expectEqual(pane2, window.panes.items[1]);
+    try testing.expectEqual(pane1, window.layout.root.split.a.leaf);
+    try testing.expectEqual(pane2, window.layout.root.split.b.leaf);
 }
 
 test "Window.init and addPane cleanup on allocation failure — bug #239" {

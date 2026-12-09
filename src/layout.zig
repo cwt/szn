@@ -242,10 +242,10 @@ pub const Layout = struct {
         }
     }
 
-    pub fn rotatePanes(self: *Layout) void {
+    pub fn rotatePanes(self: *Layout) LayoutError!void {
         var leaves: std.ArrayList(*Node) = .empty;
         defer leaves.deinit(self.allocator);
-        self.collectLeafNodes(self.root, &leaves) catch return;
+        try self.collectLeafNodes(self.root, &leaves);
         if (leaves.items.len < 2) return;
 
         const first_pane = leaves.items[0].leaf;
