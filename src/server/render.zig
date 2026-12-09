@@ -66,7 +66,7 @@ const indexed_bg_sgr = blk: {
 
 const attr_sgr = blk: {
     @setEvalBranchQuota(20000);
-    const codes = [_][]const u8{ "1", "2", "3", "4", "5", "7", "8", "9", "53", "4:2", "4:3" };
+    const codes = @import("../grid.zig").attr_sgr_codes; // shared table (bug #603)
     var table: [codes.len]SgrFrag = undefined;
     for (codes, 0..) |code, i| {
         const s = std.fmt.bufPrint(&table[i].bytes, "\x1b[{s}m", .{code}) catch unreachable;

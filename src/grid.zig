@@ -23,6 +23,16 @@ pub const Attr = packed struct(u16) {
     _padding: u4 = 0,
 };
 
+/// SGR codes parallel to `Attr`'s fields above (excluding `sixel` and
+/// `_padding`), shared by every renderer so the tables cannot drift
+/// (bug #603: tty.zig once carried its own copy with "21" for
+/// double_underline, where the renderer correctly uses "4:2").
+pub const attr_sgr_codes = [_][]const u8{ "1", "2", "3", "4", "5", "7", "8", "9", "53", "4:2", "4:3" };
+
+comptime {
+    std.debug.assert(std.meta.fieldNames(Attr).len - 2 == attr_sgr_codes.len);
+}
+
 /// A terminal cell. `link` is a 1-based index into the owning Screen's OSC 8
 /// hyperlink store (0 = none). u160 is exactly the packed width of all fields.
 pub const Cell = packed struct(u160) {

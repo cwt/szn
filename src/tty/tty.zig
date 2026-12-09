@@ -17,7 +17,9 @@ const attrFields = blk: {
     const all = std.meta.fieldNames(Attr);
     break :blk all[0 .. all.len - 2]; // exclude sixel and _padding
 };
-const attrCodes = [_][]const u8{ "1", "2", "3", "4", "5", "7", "8", "9", "53", "21", "4:3" };
+// Shared with the production renderer (bug #603): this copy previously
+// mapped double_underline to "21" (bold-off on several terminals).
+const attrCodes = grid.attr_sgr_codes;
 
 comptime {
     // Guard against Attr field reordering: field count must match attrCodes
@@ -911,7 +913,7 @@ test "bracketed paste mode" {
     try testing.expect(std.mem.indexOf(u8, out2, "\x1b[?2004l") != null);
 }
 
-test "double underline emits SGR 21 — C2 fix" {
+test "double underline emits SGR 4:2 — bug #603 (was SGR 21)" {
     var buf: [64]u8 = undefined;
     var term = Term.init(Writer.fixed(&buf), 80, 24);
 
@@ -924,7 +926,7 @@ test "double underline emits SGR 21 — C2 fix" {
     try term.writeCell(cell);
 
     const out = written(&term.writer);
-    try testing.expect(std.mem.indexOf(u8, out, "\x1b[21m") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "\x1b[4:2m") != null);
 }
 
 test "curly underline emits SGR 4:3 — C2 fix" {
