@@ -296,8 +296,15 @@ fn parseKeyFlags(allocator: std.mem.Allocator, args: []const u8, reverse_opt: ?*
         if (std.mem.startsWith(u8, remaining, "-T")) {
             remaining = trimLeft(remaining[2..], " \t");
             const space = std.mem.indexOfAny(u8, remaining, " \t") orelse return error.InvalidBind;
+            const table_name = remaining[0..space];
+            // Only root/prefix tables exist; reject others instead of
+            // silently binding in the prefix table (bug #608, mirroring
+            // the interactive parser in cmd.zig).
+            if (!std.mem.eql(u8, table_name, "root") and !std.mem.eql(u8, table_name, "prefix")) {
+                return error.InvalidBind;
+            }
             if (key_table) |kt| allocator.free(kt);
-            key_table = try allocator.dupe(u8, remaining[0..space]);
+            key_table = try allocator.dupe(u8, table_name);
             remaining = trimLeft(remaining[space..], " \t");
         } else if (std.mem.startsWith(u8, remaining, "-n")) {
             if (key_table) |kt| allocator.free(kt);
@@ -705,9 +712,20 @@ test "parseValue quoted string rejects missing closing quote — bug #117" {
 test "parseConfig duplicate flags and error handling does not leak allocations — bug #238" {
     const allocator = testing.allocator;
 
-    // Test duplicate -T flags in bind-key
-    var res1 = try parseConfig(allocator, "bind-key -T mytable -T root x display-message");
+    // Test duplicate -T flags in bind-key (last one wins). Unknown table
+    // names are rejected outright now (bug #608) — also leak-free.
+    var res1 = try parseConfig(allocator, "bind-key -T prefix -T root x display-message");
     res1.deinit(allocator);
+    // Unknown -T tables are rejected as directive errors (bug #608), not
+    // silently bound in the prefix table; the error is recorded, not fatal.
+    var res_bad = try parseConfig(allocator, "bind-key -T copy-mode-vi q copy-mode");
+    defer res_bad.deinit(allocator);
+    try testing.expectEqual(@as(usize, 0), res_bad.directives.items.len);
+    try testing.expectEqual(@as(usize, 1), res_bad.errors.items.len);
+
+    var res_bad2 = try parseConfig(allocator, "unbind-key -T bogus x");
+    defer res_bad2.deinit(allocator);
+    try testing.expectEqual(@as(usize, 1), res_bad2.errors.items.len);
 
     // Test parseIfShell error handling via parseConfig
     var res3 = try parseConfig(allocator, "if-shell \"test\" bad_unquoted_cmd");
