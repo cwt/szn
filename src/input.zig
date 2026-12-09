@@ -226,11 +226,11 @@ pub const InputParser = struct {
             0x88 => {}, // HTS: no configurable tab stops to record
             0x8D => try self.screen.reverseIndex(), // RI
             0x8E, 0x8F => {}, // SS2/SS3 single-shift: next char prints as-is
-            0x80...0x83, 0x86, 0x87, 0x89...0x8C => {
-                // Remaining C1 introducers treated like their 7-bit ESC form.
-                self.state = .esc;
-                self.clearParams();
-            },
+            // Remaining C1 controls (PAD, HOP, SSA, ESA, HTJ, ...) are
+            // single-byte with no final byte; ignore them like the arms
+            // below instead of eating the next byte as an escape final —
+            // 0x80 'c' used to dispatch a full RIS (bug #592).
+            0x80...0x83, 0x86, 0x87, 0x89...0x8C => {},
             0x90 => self.state = .dcs_entry,
             0x98 => self.state = .sos_pm_apc_string,
             0x9B => {
@@ -1182,6 +1182,22 @@ test "NEL (0x85) resets the column before moving down — bug #524" {
     try parser.feed("\x84");
     try testing.expectEqual(@as(u32, 2), screen.cursor.x);
     try testing.expectEqual(@as(u32, 2), screen.cursor.y);
+}
+
+test "stray C1 bytes are ignored, not escape introducers — bug #592" {
+    var screen = try Screen.init(testing.allocator, 10, 3);
+    defer screen.deinit();
+    var parser = InputParser.init(&screen);
+
+    try parser.feed("ab");
+    // PAD (0x80) followed by 'c' must NOT dispatch ESC c (RIS), and the
+    // 'c' must print normally.
+    try parser.feed("\x80");
+    try testing.expectEqual(.ground, parser.state);
+    try parser.feed("c");
+    try testing.expectEqual(@as(u21, 'a'), screen.grid.getCell(0, 0).char);
+    try testing.expectEqual(@as(u21, 'b'), screen.grid.getCell(1, 0).char);
+    try testing.expectEqual(@as(u21, 'c'), screen.grid.getCell(2, 0).char);
 }
 
 test "CBT (CSI Z) survives a zero tab_stop — bug #526" {
