@@ -136,7 +136,10 @@ pub const Session = struct {
             if (w == win) break i;
         } else return;
 
-        _ = self.windows.swapRemove(idx);
+        // orderedRemove (bug #617): window order is positional (status
+        // line, index-based selection); swapRemove would move the last
+        // window into the killed slot and scramble the rest.
+        _ = self.windows.orderedRemove(idx);
         for (win.panes.items) |p| {
             p.valid = false;
         }
@@ -271,6 +274,22 @@ test "session active window persists after kill" {
     session.killWindow(testing.allocator, first);
 
     try testing.expectEqual(nw, session.active_window);
+}
+
+test "killWindow preserves order of remaining windows — bug #617" {
+    var session: Session = undefined;
+    try session.init(testing.allocator, 1, "default", 80, 24, null, null);
+    defer session.deinit(testing.allocator);
+
+    const w0 = session.windows.items[0];
+    const w1 = try session.newWindow(testing.allocator, "one");
+    const w2 = try session.newWindow(testing.allocator, "two");
+
+    // Killing window 0 of [w0,w1,w2] must yield [w1,w2], not [w2,w1].
+    session.killWindow(testing.allocator, w0);
+    try testing.expectEqual(@as(usize, 2), session.windows.items.len);
+    try testing.expectEqual(w1, session.windows.items[0]);
+    try testing.expectEqual(w2, session.windows.items[1]);
 }
 
 test "window IDs are unique after kills — bug #137" {

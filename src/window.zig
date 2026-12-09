@@ -517,7 +517,9 @@ pub const Window = struct {
 
         const sibling = self.layout.findSiblingPane(pane);
 
-        _ = self.panes.swapRemove(idx);
+        // orderedRemove (bug #617): pane order is positional and must keep
+        // matching layout-tree order; swapRemove scrambles it.
+        _ = self.panes.orderedRemove(idx);
         self.layout.removePane(pane);
 
         if (self.panes.items.len == 0) {
@@ -715,6 +717,25 @@ test "nested split focus transition on exit" {
     try testing.expectEqual(pane2, window.active_pane);
     try testing.expect(pane2.active);
     try testing.expect(!pane1.active);
+}
+
+test "removePane preserves order of remaining panes — bug #617" {
+    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    defer window.deinit(testing.allocator);
+
+    const pane1 = window.active_pane.?;
+    const pane2 = try window.addPane(testing.allocator);
+    const pane3 = try window.splitPane(testing.allocator, pane2, false, 0.5);
+
+    // Removing pane1 of [pane1,pane2,pane3] must yield [pane2,pane3], not
+    // [pane3,pane2] (swapRemove would move the last into the slot).
+    window.removePane(testing.allocator, pane1);
+    pane1.deinit();
+    testing.allocator.destroy(pane1);
+
+    try testing.expectEqual(@as(usize, 2), window.panes.items.len);
+    try testing.expectEqual(pane2, window.panes.items[0]);
+    try testing.expectEqual(pane3, window.panes.items[1]);
 }
 
 test "window name is not freed on deinit" {
