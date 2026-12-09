@@ -277,10 +277,27 @@ fn appendWithStrftime(allocator: std.mem.Allocator, out: *std.ArrayList(u8), tex
                 i += 2;
                 continue;
             }
-            var fmt_buf: [4]u8 = undefined;
-            fmt_buf[0] = '%';
-            fmt_buf[1] = text[i + 1];
-            fmt_buf[2] = 0;
+            // Parse a full conversion spec: %[flags][width]conv (bug #614).
+            // Padding flags (-, _, 0, ^, #) are handed to strftime whole,
+            // as tmux does, instead of being mistaken for the specifier.
+            var spec_end = i + 1;
+            while (spec_end < text.len and std.mem.indexOfScalar(u8, "-_0^#", text[spec_end]) != null) spec_end += 1;
+            while (spec_end < text.len and std.ascii.isDigit(text[spec_end])) spec_end += 1;
+            if (spec_end >= text.len) {
+                // Incomplete spec at end of text: emit literally.
+                try out.appendSlice(allocator, text[i..]);
+                break;
+            }
+            spec_end += 1; // include the conversion character
+            var fmt_buf: [20]u8 = undefined;
+            const fmt_len = spec_end - i;
+            if (fmt_len + 1 > fmt_buf.len) {
+                try out.appendSlice(allocator, text[i..spec_end]);
+                i = spec_end;
+                continue;
+            }
+            @memcpy(fmt_buf[0..fmt_len], text[i..spec_end]);
+            fmt_buf[fmt_len] = 0;
             if (tm_cache == null) {
                 const now = time(null);
                 var tm: Tm = undefined;
@@ -294,15 +311,13 @@ fn appendWithStrftime(allocator: std.mem.Allocator, out: *std.ArrayList(u8), tex
             const n = strftime(&result_buf, result_buf.len, @ptrCast(&fmt_buf), &tm_cache.?);
             if (n > 0) {
                 try out.appendSlice(allocator, result_buf[0..n]);
-                i += 2;
-                continue;
             } else {
-                // strftime failed (buffer too small or error) — emit literal %X
-                try out.append(allocator, '%');
-                try out.append(allocator, text[i + 1]);
-                i += 2;
-                continue;
+                // strftime failed (buffer too small or error) — emit the
+                // whole spec literally.
+                try out.appendSlice(allocator, text[i..spec_end]);
             }
+            i = spec_end;
+            continue;
         }
         try out.append(allocator, text[i]);
         i += 1;
@@ -1618,6 +1633,31 @@ test "strftime hour minute present" {
     defer testing.allocator.free(result);
     try testing.expect(result.len >= 4);
     try testing.expect(result[2] == ':');
+}
+
+test "strftime padding flags are honoured — bug #614" {
+    var ctx = Context.init(testing.allocator);
+    defer ctx.deinit();
+
+    const r_d = try expand(testing.allocator, "%d", &ctx);
+    defer testing.allocator.free(r_d);
+    try testing.expectEqual(@as(usize, 2), r_d.len);
+
+    // %-d: no padding — equals %d with the zero pad stripped.
+    const r_minus = try expand(testing.allocator, "%-d", &ctx);
+    defer testing.allocator.free(r_minus);
+    try testing.expectEqualStrings(std.mem.trimStart(u8, r_d, "0"), r_minus);
+
+    // %0d: zero-padded, identical to %d.
+    const r_zero = try expand(testing.allocator, "%0d", &ctx);
+    defer testing.allocator.free(r_zero);
+    try testing.expectEqualStrings(r_d, r_zero);
+
+    // %_d: space-padded to width 2, same digits after trimming.
+    const r_und = try expand(testing.allocator, "%_d", &ctx);
+    defer testing.allocator.free(r_und);
+    try testing.expectEqual(@as(usize, 2), r_und.len);
+    try testing.expectEqualStrings(std.mem.trimStart(u8, r_d, "0"), std.mem.trimStart(u8, r_und, " "));
 }
 
 test "expandTruncateInto with malformed UTF-8 does not panic — bug #484" {
