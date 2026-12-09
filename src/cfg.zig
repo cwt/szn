@@ -182,7 +182,12 @@ fn stripInlineComment(line: []const u8) []const u8 {
             in_single_quote = !in_single_quote;
             continue;
         }
-        if (c == '#' and !in_double_quote and !in_single_quote) {
+        // A comment starts only at a token boundary (bug #613): line start
+        // or after blanks, matching tmux's lexer. A mid-token # (e.g. in
+        // `[#S]` or `fg=#ff0000`) is literal value text.
+        if (c == '#' and !in_double_quote and !in_single_quote and
+            (i == 0 or line[i - 1] == ' ' or line[i - 1] == '\t'))
+        {
             return std.mem.trim(u8, line[0..i], " \t");
         }
     }
@@ -556,6 +561,18 @@ test "stripInlineComment complex" {
     try testing.expectEqualStrings("set -g option \"val # here\"", stripInlineComment("set -g option \"val # here\" # comment"));
     try testing.expectEqualStrings("set -g option \"val \\\"with\\\" hash # here\"", stripInlineComment("set -g option \"val \\\"with\\\" hash # here\" # comment"));
     try testing.expectEqualStrings("", stripInlineComment("# empty comment"));
+}
+
+test "stripInlineComment keeps mid-token # literal — bug #613" {
+    // Format brackets and colour values contain # mid-token; only a #
+    // at a token boundary starts a comment (tmux lexer parity).
+    try testing.expectEqualStrings("set -g status-left [#S]", stripInlineComment("set -g status-left [#S]"));
+    try testing.expectEqualStrings("set -g status-style fg=#ff0000", stripInlineComment("set -g status-style fg=#ff0000 # comment"));
+    try testing.expectEqualStrings("set -g x a#b", stripInlineComment("set -g x a#b"));
+    // Token-boundary # still comments, including after tabs/indentation.
+    try testing.expectEqualStrings("set -g x y", stripInlineComment("set -g x y # comment"));
+    try testing.expectEqualStrings("set -g x y", stripInlineComment("set -g x y\t# comment"));
+    try testing.expectEqualStrings("", stripInlineComment("   # indented comment"));
 }
 
 test "multiple directives" {
