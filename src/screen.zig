@@ -1809,6 +1809,10 @@ pub const Screen = struct {
         self.alt_saved_origin = false;
         self.alt_scroll_region = null;
         self.copy_mode = null;
+        // RIS discards scrollback too (bug #590): grid.clear() bounds itself
+        // to the visible lines, so history would otherwise survive with
+        // marker cells referencing the images freed below.
+        self.grid.clearHistory();
         self.grid.clear();
         // bug #225: zero all refcounts before clearing images.
         @memset(&self.sixel_refcounts, 0);
@@ -2645,6 +2649,26 @@ test "useAltScreen saves and restores cursor" {
     try testing.expect(screen.saved_cursor != null);
     try testing.expectEqual(@as(u32, 10), screen.saved_cursor.?.x);
     try testing.expectEqual(@as(u32, 5), screen.saved_cursor.?.y);
+}
+
+test "resetHard discards scrollback history with its sixel images — bug #590" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+
+    // Place a sixel, then scroll enough lines to push content into history.
+    screen.cursor.y = 0;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqTEST\x1b\\"), 10, 20);
+    var row: usize = 0;
+    while (row < 40) : (row += 1) {
+        try screen.writeChar('\n');
+    }
+    try testing.expect(screen.grid.historyLen() > 0);
+
+    try screen.resetHard();
+    try testing.expectEqual(@as(usize, 0), screen.grid.historyLen());
+    try testing.expectEqual(@as(usize, 0), screen.active_sixel_count);
 }
 
 test "saveCursor/restoreCursor round-trips rendition and origin mode — bug #589" {
