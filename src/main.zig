@@ -37,6 +37,18 @@ export fn sigwinch_handler(sig: c.SIG) callconv(.c) void {
     sigwinchFlag.store(true, .seq_cst);
 }
 
+/// The SIGWINCH action the client actually installs. SA_RESTART so slow
+/// syscalls (read/write) resume across resizes instead of EINTR-ing
+/// (bug #604 — the #236 fix never landed in production, and its test
+/// asserted a local literal rather than this helper).
+fn winchSigaction() std.posix.Sigaction {
+    return .{
+        .handler = .{ .handler = sigwinch_handler },
+        .mask = std.posix.sigemptyset(),
+        .flags = std.posix.SA.RESTART,
+    };
+}
+
 export fn sighup_handler(sig: c.SIG) callconv(.c) void {
     _ = sig;
     sighupFlag.store(true, .seq_cst);
@@ -919,11 +931,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
     // write(2) or desyncing the stream (bug #598).
     setNonBlocking(server_fd);
 
-    var act: std.posix.Sigaction = .{
-        .handler = .{ .handler = sigwinch_handler },
-        .mask = std.posix.sigemptyset(),
-        .flags = 0,
-    };
+    var act = winchSigaction();
     std.posix.sigaction(.WINCH, &act, null);
 
     var raw = raw_mod.RawTerminal.init(stdin_fd) catch |err| {
@@ -1382,12 +1390,10 @@ test "detectNested returns false when SZN env is not set" {
     try testing.expect(std.c.getenv("SZN") == null);
 }
 
-test "sigaction configured with SA_RESTART — bug #236" {
-    const act: std.posix.Sigaction = .{
-        .handler = .{ .handler = sigwinch_handler },
-        .mask = std.posix.sigemptyset(),
-        .flags = std.posix.SA.RESTART,
-    };
+test "sigaction configured with SA_RESTART — bug #236/#604" {
+    // Assert on the helper production actually installs (the old test
+    // constructed its own correct literal and proved nothing).
+    const act = winchSigaction();
     try testing.expect((act.flags & std.posix.SA.RESTART) != 0);
 }
 

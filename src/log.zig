@@ -130,7 +130,13 @@ fn writeAllRaw(fd: std.posix.fd_t, bytes: []const u8) void {
     var remaining = bytes;
     while (remaining.len > 0) {
         const n = c.write(fd, remaining.ptr, @intCast(remaining.len));
-        if (n <= 0) return;
+        if (n < 0) {
+            // EINTR (e.g. SIGWINCH during a resize) must not truncate the
+            // line and splice the next one onto its tail (bug #604).
+            if (std.c.errno(n) == .INTR) continue;
+            return;
+        }
+        if (n == 0) return;
         remaining = remaining[@intCast(n)..];
     }
 }
