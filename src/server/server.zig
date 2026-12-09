@@ -3406,6 +3406,14 @@ pub const Server = struct {
     /// old path always heap-copied the whole frame before the write. Falls
     /// back to queueing when a previous frame is still pending.
     fn writeFrameToClient(self: *Server, dc: *DisplayClient, hdr: []const u8, body: []const u8) bool {
+        // Never emit a frame the client will reject: its validPacketLength
+        // check exits the client on any packet over MAX_PACKET_SIZE. The
+        // queued path already drops oversize frames via MAX_OUT_BUF; guard
+        // the fast path too (bug #583, the render-path half of #475).
+        if (hdr.len + body.len > protocol.MAX_PACKET_SIZE) {
+            std.log.warn("dropping oversized output frame: {d} bytes (cap {d})", .{ hdr.len + body.len, protocol.MAX_PACKET_SIZE });
+            return false;
+        }
         if (dc.out_buf.len() > 0) return self.appendClientOutFrame(dc, hdr, body);
         const total_len = hdr.len + body.len;
 
@@ -7433,6 +7441,41 @@ test "writeFrameToClient writes directly and queues only the remainder — bug #
     try testing.expect(server.writeFrameToClient(dc, &hdr, frame));
     try testing.expectEqual(@as(usize, hdr.len + frame.len), dc.out_buf.len());
     try testing.expect(std.mem.indexOf(u8, dc.out_buf.unreadSlice(), "yy") != null);
+}
+
+test "writeFrameToClient drops oversized frames instead of killing the client — bug #583" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    var fds: [2]c_int = undefined;
+    if (std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &fds) != 0) return error.Unexpected;
+    defer _ = std.c.close(fds[0]);
+    defer _ = std.c.close(fds[1]);
+
+    const dc = try server.addDisplayClient(.{ .fd = fds[1] });
+
+    const body = try testing.allocator.alloc(u8, protocol.MAX_PACKET_SIZE);
+    defer testing.allocator.free(body);
+    @memset(body, 'z');
+
+    var hdr: [5]u8 = undefined;
+    const pkt = protocol.Packet.make(.output, body);
+    pkt.header.encode(&hdr);
+
+    // 5-byte header + MAX_PACKET_SIZE body exceeds the cap: refused before
+    // a single byte is written, so the client never sees a bad length.
+    try testing.expect(!server.writeFrameToClient(dc, &hdr, body));
+
+    var pfds = [_]std.posix.pollfd{.{ .fd = fds[0], .events = std.posix.POLL.IN, .revents = 0 }};
+    try testing.expectEqual(@as(usize, 0), try std.posix.poll(&pfds, 0));
+
+    // A frame exactly at the cap is still delivered (queued path here would
+    // also need room; use a body one byte under the cap minus header... the
+    // socket buffer cannot hold 16MiB, so assert only the refusal above and
+    // that the small-frame path is unaffected).
+    const pkt2 = protocol.Packet.make(.output, "ok");
+    pkt2.header.encode(&hdr);
+    try testing.expect(server.writeFrameToClient(dc, &hdr, "ok"));
 }
 
 test "applyDirectives coerces quoted non-string options and applies side effects, and runs slow if-shell non-blockingly — bug #557" {
