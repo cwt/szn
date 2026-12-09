@@ -1630,8 +1630,8 @@ pub const commands = struct {
         .name = "select-window",
         .alias = "selectw",
         .min_args = 1,
-        .max_args = 1,
-        .args_usage = "index",
+        .max_args = 2,
+        .args_usage = "[-t] index",
         .description = "Select a window by index",
         .exec = cmdSelectWindow,
     };
@@ -2433,6 +2433,35 @@ test "select-window switches active" {
     }
     const session = server.sessions.items[0];
     try testing.expectEqual(session.windows.items[0], session.active_window.?);
+}
+
+test "select-window -t dispatches through parse — bug #610" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+    {
+        var c = try parse("new-session test", testing.allocator);
+        defer c.deinit(testing.allocator);
+        _ = c.exec(&server);
+    }
+    {
+        var c = try parse("new-window second", testing.allocator);
+        defer c.deinit(testing.allocator);
+        _ = c.exec(&server);
+    }
+    {
+        var c = try parse("select-window 0", testing.allocator);
+        defer c.deinit(testing.allocator);
+        _ = c.exec(&server);
+    }
+    // The -t form must survive parse()'s arg-count check (max_args) and exec.
+    {
+        var c = try parse("select-window -t 1", testing.allocator);
+        defer c.deinit(testing.allocator);
+        const result = c.exec(&server);
+        try testing.expectEqual(.ok, result);
+    }
+    const session = server.sessions.items[0];
+    try testing.expectEqual(session.windows.items[1], session.active_window.?);
 }
 
 test "select-window invalid index" {
