@@ -712,12 +712,14 @@ pub const InputParser = struct {
                 self.screen.cursorPosition(col, row);
             },
             'J' => {
-                const mode = if (self.param(0) == 0) @as(u8, 0) else @as(u8, @intCast(self.param(0) & 0xFF));
-                self.screen.eraseDisplay(mode);
+                // Out-of-range modes are ignored, not masked (bug #595):
+                // CSI 258 J must not alias to mode 2 (erase display).
+                const ed_mode = self.param(0);
+                if (ed_mode <= 3) self.screen.eraseDisplay(@intCast(ed_mode));
             },
             'K' => {
-                const mode = if (self.param(0) == 0) @as(u8, 0) else @as(u8, @intCast(self.param(0) & 0xFF));
-                self.screen.eraseLine(mode);
+                const el_mode = self.param(0);
+                if (el_mode <= 3) self.screen.eraseLine(@intCast(el_mode));
             },
             'L' => {
                 const n = self.paramDefault(0, 1);
@@ -1183,6 +1185,23 @@ test "NEL (0x85) resets the column before moving down — bug #524" {
     try parser.feed("\x84");
     try testing.expectEqual(@as(u32, 2), screen.cursor.x);
     try testing.expectEqual(@as(u32, 2), screen.cursor.y);
+}
+
+test "ED/EL out-of-range parameters are ignored, not masked — bug #595" {
+    var screen = try Screen.init(testing.allocator, 10, 3);
+    defer screen.deinit();
+    var parser = InputParser.init(&screen);
+
+    try parser.feed("hello");
+    // 258 & 0xFF == 2 would erase the whole display; 256 & 0xFF == 0 would
+    // erase from the cursor. Both must be no-ops now.
+    try parser.feed("\x1b[258J");
+    try testing.expectEqual(@as(u21, 'h'), screen.grid.getCell(0, 0).char);
+    try parser.feed("\x1b[256K");
+    try testing.expectEqual(@as(u21, 'h'), screen.grid.getCell(0, 0).char);
+    // In-range modes still work.
+    try parser.feed("\x1b[2J");
+    try testing.expectEqual(@as(u21, 0), screen.grid.getCell(0, 0).char);
 }
 
 test "VT and FF act as LF — bug #594" {
