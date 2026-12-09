@@ -2619,6 +2619,7 @@ pub const Server = struct {
         };
         const pid = c_proc.fork();
         if (pid < 0) {
+            allocator.free(url_z);
             std.log.warn("cannot open hyperlink: fork failed", .{});
             return;
         }
@@ -2643,6 +2644,9 @@ pub const Server = struct {
             _ = c_proc.execvp("xdg-open", &argv);
             std.process.exit(127);
         }
+        // Parent: the child owns its copy-on-write snapshot, so ours can go
+        // (bug #585 — this leaked one URL per successful click).
+        allocator.free(url_z);
     }
 
     fn collectPaneBounds(self: *Server, node: *const @import("../layout.zig").Node, lx: u32, ly: u32, lw: u32, lh: u32, result: *std.ArrayList(render.PaneBounds)) ServerError!void {
