@@ -603,6 +603,13 @@ fn cmdPasteBuffer(server: *Server, args: []const []const u8) CmdResult {
         } else {
             pane.writeInput(pb) catch return .err;
         }
+    } else if (buf_name) |name| {
+        // Named-but-absent is an error (bug #612, tmux cmd-paste-buffer);
+        // the unnamed/no-buffers case below stays .ok.
+        var msg_buf: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&msg_buf, "Error: no such paste buffer: {s}", .{name}) catch "Error: no such paste buffer";
+        server.setMessage(msg) catch |err| std.log.warn("setMessage failed: {any}", .{err});
+        return .err;
     }
     return .ok;
 }
@@ -3131,6 +3138,25 @@ test "paste-buffer exec too large" {
     try testing.expectEqual(CmdResult.err, c.exec(&server));
     try testing.expect(server.message != null);
     try testing.expect(std.mem.indexOf(u8, server.message.?, "Error: paste buffer too large") != null);
+}
+
+test "paste-buffer -b with a missing buffer errors — bug #612" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    const session = try server.newSession("test", 80, 24);
+    _ = session;
+
+    var c = try parse("paste-buffer -b nosuchbuf", testing.allocator);
+    defer c.deinit(testing.allocator);
+    try testing.expectEqual(CmdResult.err, c.exec(&server));
+    try testing.expect(server.message != null);
+    try testing.expect(std.mem.indexOf(u8, server.message.?, "nosuchbuf") != null);
+
+    // Unnamed with no buffers at all stays .ok (tmux parity).
+    var c2 = try parse("paste-buffer", testing.allocator);
+    defer c2.deinit(testing.allocator);
+    try testing.expectEqual(CmdResult.ok, c2.exec(&server));
 }
 
 test "load-buffer transfers ownership without invalid free — bug #357" {
