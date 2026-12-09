@@ -2282,10 +2282,16 @@ pub const Server = struct {
                                                     self.mouse_resize_pane = null;
                                                     self.mouse_resize_axis = null;
                                                 } else {
-                                                    const cx: i32 = @intCast(m.x);
-                                                    const cy: i32 = @intCast(m.y);
-                                                    const sx: i32 = @intCast(self.mouse_resize_start_x);
-                                                    const sy: i32 = @intCast(self.mouse_resize_start_y);
+                                                    // Clamp untrusted parser coords to the window
+                                                    // (bug #587): the SGR parser leaves x/y unclamped
+                                                    // u32 by contract, and even i32-max saturation
+                                                    // would resize panes to absurd widths.
+                                                    const bound_x: u32 = @intCast(@min(@as(u64, window.width), std.math.maxInt(i32)));
+                                                    const bound_y: u32 = @intCast(@min(@as(u64, window.height), std.math.maxInt(i32)));
+                                                    const cx: i32 = @intCast(@min(m.x, bound_x));
+                                                    const cy: i32 = @intCast(@min(m.y, bound_y));
+                                                    const sx: i32 = @intCast(@min(self.mouse_resize_start_x, bound_x));
+                                                    const sy: i32 = @intCast(@min(self.mouse_resize_start_y, bound_y));
                                                     var dw: i32 = 0;
                                                     var dh: i32 = 0;
                                                     if (self.mouse_resize_axis == .horizontal) {
@@ -6293,6 +6299,34 @@ test "mouse drag-to-resize resizes interior split border and ignores outer edges
     try server.processInput("\x1b[<0;79;10M");
     try testing.expect(server.mouse_resize_pane == null);
     try server.processInput("\x1b[<3;79;10m");
+}
+
+test "border drag with saturated SGR coordinates does not panic — bug #587" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    const s = try server.newSession("test-drag-huge", 80, 24);
+    const win = s.active_window.?;
+    const pane1 = win.active_pane.?;
+    _ = try win.splitPane(server.allocator, pane1, false, 0.5);
+    win.active_pane = pane1;
+
+    const b1 = win.layout.findPaneBounds(pane1).?;
+    const border_x_1idx = b1.x + b1.w + 1;
+
+    var seq_buf: [64]u8 = undefined;
+    const press_seq = try std.fmt.bufPrint(&seq_buf, "\x1b[<0;{d};10M", .{border_x_1idx});
+    try server.processInput(press_seq);
+    try testing.expect(server.mouse_resize_pane != null);
+
+    // Drag at u32-max coordinates: must clamp, not @intCast-panic.
+    try server.processInput("\x1b[<32;4294967295;4294967295M");
+    try server.processInput("\x1b[<3;45;10m");
+    try testing.expect(server.mouse_resize_pane == null);
+    for (win.panes.items) |p| {
+        try testing.expect(p.screen.grid.width >= 1);
+        try testing.expect(p.screen.grid.height >= 1);
+    }
 }
 
 test "OSC 52 clipboard forwarding and buffer copy" {
