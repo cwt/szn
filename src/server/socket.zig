@@ -71,6 +71,12 @@ pub fn connectProbeUnix(path: [*:0]const u8) Error!ProbeResult {
 pub fn createListener() Error!i32 {
     var path_buf: [socket_path.MAX_PATH]u8 = undefined;
     const path = try socket_path.resolve(&path_buf);
+    return createListenerAt(path);
+}
+
+/// Bind a listener at an explicit path (bug #581): tests must not collide
+/// with a live daemon on the default socket path.
+pub fn createListenerAt(path: [:0]const u8) Error!i32 {
 
     // Probe before unlinking: an existing live endpoint means another server
     // already owns this socket path. Blindly unlinking stole the endpoint and
@@ -128,9 +134,14 @@ pub fn socketExists() bool {
 }
 
 test "listener creates and closes" {
-    const fd = try createListener();
+    // Unique per-process path (bug #581): the default path may be served
+    // by a live daemon, and shutdown() would unlink ITS socket.
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/szn-test-{d}.sock", .{std.c.getpid()}, 0);
+    _ = std.c.unlink(path.ptr);
+    const fd = try createListenerAt(path);
     defer closeSocket(fd);
-    defer shutdown();
+    defer _ = std.c.unlink(path.ptr);
     try testing.expect(fd >= 0);
 }
 

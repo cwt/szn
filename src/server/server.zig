@@ -475,6 +475,14 @@ pub const Server = struct {
         try self.loop.addFd(self.allocator, fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
     }
 
+    /// Listen on an explicit socket path (bug #581): tests must not
+    /// collide with a live daemon on the default path.
+    pub fn listenAt(self: *Server, path: [:0]const u8) ServerError!void {
+        const fd = try socket_mod.createListenerAt(path);
+        self.listener_fd = fd;
+        try self.loop.addFd(self.allocator, fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
+    }
+
     fn ifShellExitedZero(status: c_int) bool {
         return (status & 0x7f) == 0 and ((status >> 8) & 0xff) == 0;
     }
@@ -4542,7 +4550,13 @@ test "yankToBuffer frees the selection exactly once on any failure — bug #515"
 test "server listen creates socket" {
     var server = try Server.init(testing.allocator);
     defer server.deinit();
-    try server.listen();
+    // Unique per-process path (bug #581): never touch the default socket
+    // path, which a live daemon may be serving.
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/szn-listen-test-{d}.sock", .{std.c.getpid()}, 0);
+    _ = std.c.unlink(path.ptr);
+    defer _ = std.c.unlink(path.ptr);
+    try server.listenAt(path);
     try testing.expect(server.listener_fd != null);
 }
 

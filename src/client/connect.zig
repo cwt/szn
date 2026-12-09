@@ -113,9 +113,12 @@ test "connectToServerAt retries ECONNREFUSED during daemon startup — bug #600"
 }
 
 test "connectToServer fails gracefully when no server running" {
-    // No server socket exists, so connectToServer should return
-    // an error (SocketNotFound or ConnectionRefused) without UB.
-    const result = connectToServer();
+    // Unique nonexistent path (bug #581): the default path may be served
+    // by a live daemon, which would make the connect succeed.
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/szn-connect-test-{d}.sock", .{std.c.getpid()}, 0);
+    _ = std.c.unlink(path.ptr);
+    const result = connectToServerAt(path);
     try testing.expect(result == error.SocketNotFound or
         result == error.ConnectionRefused or
         result == error.Unexpected);
