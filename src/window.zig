@@ -227,30 +227,11 @@ pub const Pane = struct {
         }
 
         const pty = &(self.pty orelse return);
-        const c_write = struct {
-            extern "c" fn write(fd: c_int, buf: [*]const u8, nbyte: usize) isize;
-        }.write;
-        const c_usleep = struct {
-            extern "c" fn usleep(usec: c_uint) c_int;
-        }.usleep;
-
-        var off: usize = 0;
-        while (off < data.len) {
-            const n = c_write(pty.master, data.ptr + off, data.len - off);
-            if (n < 0) {
-                const err = std.c.errno(n);
-                if (err == .INTR) continue;
-                if (err == .AGAIN) {
-                    // PTY stdin buffer is full. Drain stdout to unblock the child process!
-                    try self.feedPty();
-                    _ = c_usleep(1000); // 1ms sleep
-                    continue;
-                }
-                return error.WriteFailed;
-            }
-            if (n == 0) return error.WriteFailed;
-            off += @as(usize, @intCast(n));
-        }
+        // Delegate to the queued non-blocking writer (bug #597): the old
+        // hand-rolled loop retried EAGAIN forever on the event-loop thread,
+        // so a child that stopped reading stdin froze the whole server.
+        // Pty.writeInput queues the remainder and drains it on POLLOUT.
+        try pty.writeInput(data);
     }
 
     pub fn enterCopyMode(self: *Pane) !void {

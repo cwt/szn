@@ -289,18 +289,22 @@ pub const Pty = struct {
     pub fn writeInput(self: *Pty, data: []const u8) Error!void {
         // The master is O_NONBLOCK, so this never blocks the server. The fast
         // path writes what fits; anything left over is queued and drained when
-        // the child reads its stdin again (see flushInput / POLLOUT).
+        // the child reads its stdin again (see flushInput / POLLOUT). The
+        // fast path is skipped while the queue is non-empty so newer bytes
+        // can never overtake queued ones (bug #597).
         var off: usize = 0;
-        while (off < data.len) {
-            const chunk = data[off..];
-            switch (io.writeOnce(self.master, chunk)) {
-                .wrote => |w| off += w,
-                .would_block => break,
-                .closed => return error.WriteFailed,
-                .failed => return error.WriteFailed,
+        if (self.input_buf.isEmpty()) {
+            while (off < data.len) {
+                const chunk = data[off..];
+                switch (io.writeOnce(self.master, chunk)) {
+                    .wrote => |w| off += w,
+                    .would_block => break,
+                    .closed => return error.WriteFailed,
+                    .failed => return error.WriteFailed,
+                }
             }
+            if (off >= data.len) return;
         }
-        if (off >= data.len) return;
         // Pty input buffer is full (child isn't reading stdin, e.g. it is
         // throttled by flow control). Queue the remainder so keystrokes are
         // not lost; the server drains it on POLLOUT.
@@ -527,6 +531,43 @@ test "writeInput queues remainder under backpressure and flushInput drains it �
         _ = pty.flushInput();
     }
     try testing.expectEqual(@as(usize, 0), pty.input_buf.len());
+}
+
+test "writeInput queues behind a non-empty queue instead of overtaking it — bug #597" {
+    var fds: [2]c_int = undefined;
+    if (pipe(&fds) < 0) return error.PipeFailed;
+    defer _ = close(fds[0]);
+
+    const F_GETFL: c_int = 3;
+    const F_SETFL: c_int = 4;
+    const O_NONBLOCK: c_int = comptime switch (@import("builtin").os.tag) {
+        .linux => @as(c_int, 0o4000),
+        else => @as(c_int, 0x0004),
+    };
+    const flags = fcntl(fds[1], F_GETFL, @as(c_int, 0));
+    if (flags >= 0) _ = fcntl(fds[1], F_SETFL, flags | O_NONBLOCK);
+
+    var pty = Pty{ .master = fds[1], .slave = -1, .pid = -1, .allocator = testing.allocator };
+    defer pty.deinit();
+
+    // Fill the kernel pipe so writes EAGAIN and queue.
+    var junk: [65536]u8 = undefined;
+    @memset(&junk, 'x');
+    var guard: usize = 0;
+    while (guard < 16) : (guard += 1) {
+        const n = write(fds[1], &junk, junk.len);
+        if (n <= 0) break;
+    }
+
+    try pty.writeInput("AAAA");
+    try testing.expectEqualStrings("AAAA", pty.input_buf.unreadSlice());
+
+    // Free some pipe room, then write again: the new bytes must queue
+    // BEHIND the queued ones, not direct-write into the freed space.
+    var drain: [4096]u8 = undefined;
+    _ = read(fds[0], &drain, drain.len);
+    try pty.writeInput("BBBBBBB");
+    try testing.expectEqualStrings("AAAABBBBBBB", pty.input_buf.unreadSlice());
 }
 
 test "Pty.deinit is safe when unspawned and idempotent — bug #439" {
