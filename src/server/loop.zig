@@ -92,6 +92,23 @@ pub const Loop = struct {
         }
     }
 
+    /// Remove `fd` only if its current registration still carries `udata`.
+    /// Poll events are snapshots: by the time a stale event is dispatched,
+    /// the fd number may have been recycled for a different owner, and
+    /// removing by number alone would evict the new owner's live
+    /// registration (bug #582, regression of #400). Returns true if removed.
+    pub fn removeFdForUdata(self: *Loop, fd: i32, udata: ?*anyopaque) bool {
+        for (self.fds.items, 0..) |f, i| {
+            if (f.fd == fd) {
+                if (f.udata != udata) return false;
+                self.untrackUdata(f.udata);
+                _ = self.fds.swapRemove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// True when fd is currently registered in the loop.
     pub fn hasFd(self: *Loop, fd: i32) bool {
         for (self.fds.items) |f| {
@@ -294,4 +311,24 @@ test "udata registry validates pointers without dereferencing — bug #479" {
     loop.removeFd(2);
     try testing.expect(!loop.isUdataRegistered(p1));
     try testing.expectEqual(@as(u32, 0), loop.udata_counts.count());
+}
+
+test "removeFdForUdata does not evict a recycled fd's new owner — bug #582" {
+    var loop = Loop.init();
+    defer loop.deinit(testing.allocator);
+
+    const old_owner: usize = 0x1000;
+    const new_owner: usize = 0x2000;
+
+    // fd 9 currently belongs to the NEW owner (recycled after the snapshot).
+    try loop.addFd(testing.allocator, 9, @as(i16, @intCast(std.posix.POLL.IN)), @ptrFromInt(new_owner));
+    // A stale snapshot event for the OLD owner must not evict it.
+    try testing.expect(!loop.removeFdForUdata(9, @ptrFromInt(old_owner)));
+    try testing.expect(loop.hasFd(9));
+    try testing.expect(loop.isUdataRegistered(new_owner));
+    // The matching owner can still remove it.
+    try testing.expect(loop.removeFdForUdata(9, @ptrFromInt(new_owner)));
+    try testing.expect(!loop.hasFd(9));
+    // Unknown fd is a no-op.
+    try testing.expect(!loop.removeFdForUdata(9, @ptrFromInt(new_owner)));
 }

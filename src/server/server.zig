@@ -949,7 +949,10 @@ pub const Server = struct {
         if (ev.fd == self.listener_fd or ev.fd == self.stdin_fd or self.client_readers.contains(ev.fd)) return .not_ours;
         var pane: *Pane = @ptrCast(@alignCast(udata));
         if (!self.isPaneValid(pane)) {
-            self.loop.removeFd(ev.fd);
+            // The fd may have been recycled for a new owner since this
+            // snapshot was taken; only drop the registration if it is
+            // still this pane's (bug #582, regression of #400).
+            _ = self.loop.removeFdForUdata(ev.fd, ev.udata);
             return .handled;
         }
         // POLLNVAL: the fd is already closed (e.g. closed without removeFd).
@@ -957,7 +960,7 @@ pub const Server = struct {
         // already be recycled (bug #364 defence in depth).
         if ((ev.revents & @as(i16, @intCast(std.posix.POLL.NVAL))) != 0) {
             std.log.warn("handlePtyEvent: POLLNVAL on fd {d}, dropping registration", .{ev.fd});
-            self.loop.removeFd(ev.fd);
+            _ = self.loop.removeFdForUdata(ev.fd, ev.udata);
             if (pane.pty) |*pty| {
                 if (pty.master == ev.fd) {
                     pty.master = -1; // already closed; deinit must not close again
@@ -5099,6 +5102,36 @@ test "destroyPane removes pty fd from event loop — bug #178" {
         }
         try testing.expect(!found);
     }
+}
+
+test "handlePtyEvent stale event does not evict recycled fd's new owner — bug #582" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    const s = try server.newSession("test", 80, 24);
+    const win = s.active_window.?;
+    const pane = win.active_pane.?;
+
+    // Register a fake master for the live pane (the "new owner" of fd).
+    var fds: [2]c_int = undefined;
+    if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+    defer _ = std.c.close(fds[0]);
+    defer _ = std.c.close(fds[1]);
+    try server.loop.addFd(testing.allocator, fds[1], @as(i16, @intCast(std.posix.POLL.IN)), @ptrCast(pane));
+    try testing.expect(server.loop.hasFd(fds[1]));
+
+    // A stale snapshot event names a dead dummy pane as udata for the same
+    // fd number (recycled). Handling it must leave the live registration.
+    var dummy_pane = try Pane.init(testing.allocator, 999, 80, 24);
+    defer dummy_pane.deinit();
+    const ev = loop_mod.PollEvent{
+        .fd = fds[1],
+        .revents = @as(i16, @intCast(std.posix.POLL.IN)),
+        .udata = @ptrCast(&dummy_pane),
+    };
+    const result = server.handlePtyEvent(ev);
+    try testing.expectEqual(Server.PtyResult.handled, result);
+    try testing.expect(server.loop.hasFd(fds[1]));
 }
 
 test "handlePtyEvent ignores event with stale pane pointer" {
