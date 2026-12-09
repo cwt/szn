@@ -565,6 +565,35 @@ pub const CopyMode = struct {
             li -= 1;
         }
 
+        // Pass 3 (cyclic wrap into the cursor's own line segment, bug #619):
+        // pass 1 searched only BEFORE the cursor on this logical line, so
+        // search [cursor_abs_col..] for the last match — the bottom-most
+        // wrap candidate, mirroring forward search's pass 2 (#555). Find
+        // the logical line's first physical line by walking wrapped links.
+        {
+            var start_li = cursor_logical;
+            while (start_li > 0) {
+                const prev = if (start_li - 1 < hist_len)
+                    grid.getHistoryLine(start_li - 1)
+                else
+                    grid.getLine(@intCast(start_li - 1 - hist_len));
+                if (!prev.wrapped) break;
+                start_li -= 1;
+            }
+            const cursor_abs_col = (cursor_logical - start_li) * grid.width + start_x_cells;
+            if (lineBytes(grid, allocator, &line_buf, &offsets, start_li)) |res| {
+                if (res.ncells > 0 and needle.len <= line_buf.items.len) {
+                    const byte_start = if (cursor_abs_col < offsets.items.len) offsets.items[cursor_abs_col] else line_buf.items.len;
+                    if (byte_start + needle.len <= line_buf.items.len) {
+                        if (std.mem.lastIndexOf(u8, line_buf.items[byte_start..], needle)) |at| {
+                            self.placeCursorAtLogical(grid, start_li, byteToColumn(offsets.items, byte_start + at));
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
         return false;
     }
 
@@ -1946,8 +1975,10 @@ test "searchBackward does not match past the cursor inside a wrapped line — bu
     var cm = CopyMode.init(.vi);
     // "foobar" wrapped over lines 0-1, with the cursor on the continuation
     // line at column 1 (logical cell 4). Searching backward for "ar" (logical
-    // cell 4) must NOT match — it starts at/after the cursor. "oo" (cell 1)
-    // must match.
+    // cell 4, AT the cursor) must not match in pass 1 — but the cyclic wrap
+    // (bug #619, mirroring tmux's search_jump wrap recursion re-searching
+    // the original line whole) lands back on it. "oo" (cell 1) matches in
+    // pass 1 as before.
     var g = try Grid.init(testing.allocator, 3, 3);
     defer g.deinit();
 
@@ -1962,7 +1993,9 @@ test "searchBackward does not match past the cursor inside a wrapped line — bu
 
     cm.cursor_x = 1;
     cm.cursor_y = 1;
-    try testing.expect(!cm.searchBackward(&g, testing.allocator, "ar"));
+    try testing.expect(cm.searchBackward(&g, testing.allocator, "ar"));
+    try testing.expectEqual(@as(u32, 1), cm.cursor_x);
+    try testing.expectEqual(@as(u32, 1), cm.cursor_y);
 
     cm.cursor_x = 1;
     cm.cursor_y = 1;
@@ -1970,6 +2003,29 @@ test "searchBackward does not match past the cursor inside a wrapped line — bu
     try testing.expect(cm.searchBackward(&g, testing.allocator, "oo"));
     try testing.expectEqual(@as(u32, 1), cm.cursor_x);
     try testing.expectEqual(@as(u32, 0), cm.cursor_y);
+}
+
+test "searchBackward wraps into the cursor line segment at/after the cursor — bug #619" {
+    var cm = CopyMode.init(.vi);
+    var g = try Grid.init(testing.allocator, 10, 3);
+    defer g.deinit();
+
+    const word = "foo bar";
+    for (word, 0..) |ch, x| g.writeChar(@intCast(x), 0, ch);
+
+    // Cursor on 'b' (col 4): the only "bar" match starts AT the cursor, so
+    // pass 1 misses it and the wrap must land back on it.
+    cm.cursor_x = 4;
+    cm.cursor_y = 0;
+    try testing.expect(cm.searchBackward(&g, testing.allocator, "bar"));
+    try testing.expectEqual(@as(u32, 4), cm.cursor_x);
+    try testing.expectEqual(@as(u32, 0), cm.cursor_y);
+
+    // From col 0 the wrap still finds the (only) match ahead on the line.
+    cm.cursor_x = 0;
+    cm.cursor_y = 0;
+    try testing.expect(cm.searchBackward(&g, testing.allocator, "bar"));
+    try testing.expectEqual(@as(u32, 4), cm.cursor_x);
 }
 
 test "searchForward tolerates inconsistent history state — bug #293" {
