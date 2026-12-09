@@ -46,24 +46,48 @@ fn writeAll(fd: i32, buf: []const u8) Error!void {
     try io.writeAll(fd, buf);
 }
 
-/// Non-blocking, best-effort write to the server socket. The socket is
-/// O_NONBLOCK, so this never blocks the client. If the server is wedged (its
-/// read backlog full, e.g. while it is busy), the remainder is dropped rather
-/// than freezing the client in write(2) — which is exactly the deadlock seen
-/// over mosh: the client blocked writing to the server, stopped reading, the
-/// server's socket filled, `behind` set, and opencode froze (bug #298).
-fn writeServer(fd: i32, buf: []const u8) void {
+/// Upper bound on queued client→server bytes. Whole packets only: once a
+/// packet's prefix has been sent its tail must follow (the server's
+/// length-prefixed parser has no resync), so the queue drops NEW packets
+/// at the cap rather than ever truncating one (bug #598).
+const MAX_SERVER_OUT_BUF = 1 << 20;
+
+/// Non-blocking drain of the queued client→server packets. Mirrors
+/// `flushStdout`, except a fatal error leaves the queue intact — the read
+/// side notices the hangup and exits the loop (bug #598).
+fn drainServerOut(fd: i32, srv_out: *io.ByteQueue) void {
+    if (srv_out.isEmpty()) return;
+    const unread = srv_out.unreadSlice();
     var off: usize = 0;
-    while (off < buf.len) {
-        const n = c.write(fd, buf.ptr + off, buf.len - off);
+    while (off < unread.len) {
+        const n = c.write(fd, unread.ptr + off, unread.len - off);
         if (n < 0) {
             const err = std.c.errno(n);
             if (err == .INTR) continue;
-            break; // EAGAIN or fatal — drop the remainder
+            break; // EAGAIN (retry on POLLOUT) or fatal (read side exits)
         }
         if (n == 0) break;
         off += @as(usize, @intCast(n));
     }
+    if (off > 0) srv_out.consume(off);
+}
+
+/// Queue one whole packet for the server socket and try to drain it now.
+/// The socket is O_NONBLOCK, so this never blocks the client (bug #298) —
+/// but unlike the old writeServer it never drops a packet tail either:
+/// unsent bytes stay queued for the POLLOUT drain, preserving framing
+/// (bug #598). At the cap, new packets are dropped whole (framing-safe).
+fn queueServerPacket(allocator: std.mem.Allocator, srv_out: *io.ByteQueue, fd: i32, buf: []const u8) void {
+    if (buf.len == 0) return;
+    if (srv_out.len() + buf.len > MAX_SERVER_OUT_BUF) {
+        std.log.warn("client: dropping server packet of {d} bytes at queue cap {d}", .{ buf.len, MAX_SERVER_OUT_BUF });
+        return;
+    }
+    srv_out.appendSlice(allocator, buf) catch {
+        std.log.warn("client: out of memory queueing server packet", .{});
+        return;
+    };
+    drainServerOut(fd, srv_out);
 }
 
 /// Upper bound on the client's pending stdout bytes. When a downstream pty
@@ -521,14 +545,14 @@ fn runServerDaemon(allocator: std.mem.Allocator, create_default_session: bool) E
 
 const CellSize = struct { h: u32, w: u32 };
 
-fn sendCellSize(server_fd: i32, cell: CellSize) void {
+fn sendCellSize(allocator: std.mem.Allocator, srv_out: *io.ByteQueue, server_fd: i32, cell: CellSize) void {
     var cell_data: [8]u8 = undefined;
     std.mem.writeInt(u32, cell_data[0..4], cell.h, .little);
     std.mem.writeInt(u32, cell_data[4..8], cell.w, .little);
     const cs_pkt = protocol.Packet.make(.cell_size, &cell_data);
     var cs_buf: [128]u8 = undefined;
     const cs_ser = cs_pkt.serialize(&cs_buf);
-    writeServer(server_fd, cs_ser);
+    queueServerPacket(allocator, srv_out, server_fd, cs_ser);
 }
 
 /// Length of a complete CSI 14 t response starting at data[0], or null if it
@@ -584,13 +608,13 @@ fn parseCellSizeResponse(data: []const u8, sx: u32, sy: u32) ?CellSize {
     return .{ .h = @max(px_h / sy, 1), .w = @max(px_w / sx, 1) };
 }
 
-fn sendTermColours(server_fd: i32, colours: protocol.TermColours) void {
+fn sendTermColours(allocator: std.mem.Allocator, srv_out: *io.ByteQueue, server_fd: i32, colours: protocol.TermColours) void {
     var payload: [protocol.TermColours.PAYLOAD_LEN]u8 = undefined;
     colours.encode(&payload);
     const pkt = protocol.Packet.make(.term_colours, &payload);
     var buf: [32]u8 = undefined;
     const ser = pkt.serialize(&buf);
-    writeServer(server_fd, ser);
+    queueServerPacket(allocator, srv_out, server_fd, ser);
 }
 
 /// Parse 1..4 X11 hex digits and scale proportionally to 0..255.
@@ -880,8 +904,9 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
 
     // bug #298: The server socket is made non-blocking: a wedged server
     // (busy rendering or logging) that stops reading its backlog must not block
-    // the client's small writes (keystrokes / redraws) — writeServer() drops
-    // the remainder on EAGAIN instead of freezing the client.
+    // the client's small writes (keystrokes / redraws) — queueServerPacket()
+    // queues packet tails for POLLOUT instead of freezing the client in
+    // write(2) or desyncing the stream (bug #598).
     setNonBlocking(server_fd);
 
     var act: std.posix.Sigaction = .{
@@ -909,6 +934,11 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
     // applied backpressure. Drained whenever POLL.OUT fires on stdout.
     var out_buf: io.ByteQueue = .{};
     defer out_buf.deinit(allocator);
+
+    // Pending client→server packets that couldn't be written while the
+    // server socket was full. Queued whole; drained on POLLOUT (bug #598).
+    var srv_out: io.ByteQueue = .{};
+    defer srv_out.deinit(allocator);
 
     var display = Display{
         .fd = stdout_fd,
@@ -996,7 +1026,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                 const sd_pkt = protocol.Packet.make(.stdin_data, flushed);
                 var sd_buf: [256]u8 = undefined;
                 const sd_ser = sd_pkt.serialize(&sd_buf);
-                writeServer(server_fd, sd_ser);
+                queueServerPacket(allocator, &srv_out, server_fd, sd_ser);
             }
         }
 
@@ -1012,13 +1042,13 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                     const sd_pkt = protocol.Packet.make(.stdin_data, forward);
                     var sd_buf: [128]u8 = undefined;
                     const sd_ser = sd_pkt.serialize(&sd_buf);
-                    writeServer(server_fd, sd_ser);
+                    queueServerPacket(allocator, &srv_out, server_fd, sd_ser);
                 }
                 cell_resp_len = 0;
             }
         }
 
-        var pollfds: [3]std.posix.pollfd = undefined;
+        var pollfds: [4]std.posix.pollfd = undefined;
         // Backpressure: while our own stdout queue is congested (the downstream
         // pty, e.g. mosh, can't keep up), do NOT read from the server. That
         // fills the server socket so its flow control throttles the child to
@@ -1054,13 +1084,27 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                 pollfds[1] = .{ .fd = stdin_fd, .events = @as(i16, @intCast(std.posix.POLL.IN)), .revents = 0 };
             }
         }
-        var poll_count: usize = 2;
+        // Slots for stdout POLLOUT (index 2) and server-socket POLLOUT
+        // (index 3) stay disabled (fd -1) unless their queues are non-empty.
         if (out_buf.len() > 0) {
             pollfds[2] = .{ .fd = stdout_fd, .events = @as(i16, @intCast(std.posix.POLL.OUT)), .revents = 0 };
-            poll_count = 3;
+        } else {
+            pollfds[2] = .{ .fd = -1, .events = 0, .revents = 0 };
+        }
+        if (srv_out.len() > 0) {
+            pollfds[3] = .{ .fd = server_fd, .events = @as(i16, @intCast(std.posix.POLL.OUT)), .revents = 0 };
+        } else {
+            pollfds[3] = .{ .fd = -1, .events = 0, .revents = 0 };
         }
 
-        _ = std.posix.poll(pollfds[0..poll_count], 10) catch continue;
+        _ = std.posix.poll(&pollfds, 10) catch continue;
+
+        // Drain queued client→server packets whenever the socket accepts
+        // more (bug #598). Also retry opportunistically each iteration so a
+        // missed edge cannot strand the queue until the next SIGWINCH.
+        if (pollfds[3].revents & @as(i16, @intCast(std.posix.POLL.OUT)) != 0 or srv_out.len() > 0) {
+            drainServerOut(server_fd, &srv_out);
+        }
 
         if (sigwinchFlag.load(.seq_cst)) {
             sigwinchFlag.store(false, .seq_cst);
@@ -1075,7 +1119,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                     const rs_pkt = protocol.Packet.make(.resize, resize_buf[0..8]);
                     var rs_buf: [128]u8 = undefined;
                     const rs_ser = rs_pkt.serialize(&rs_buf);
-                    writeServer(server_fd, rs_ser);
+                    queueServerPacket(allocator, &srv_out, server_fd, rs_ser);
                 }
             }
         }
@@ -1094,7 +1138,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                 const after_osc: []const u8 = if (osc_filter.active()) blk: {
                     const out = osc_filter.filter(stdin_buf[0..len], &osc_scratch, currentMillis());
                     if (osc_filter.takePendingUpdate()) |colours| {
-                        sendTermColours(server_fd, colours);
+                        sendTermColours(allocator, &srv_out, server_fd, colours);
                     }
                     break :blk out;
                 } else stdin_buf[0..len];
@@ -1121,7 +1165,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                     const is_not_reply = isNotCellSizeReply(cell_resp_buf[0..cell_resp_len]);
                     if (is_reply) {
                         if (parseCellSizeResponse(cell_resp_buf[0..rl.?], sx, sy)) |cell| {
-                            sendCellSize(server_fd, cell);
+                            sendCellSize(allocator, &srv_out, server_fd, cell);
                         }
                         awaiting_cell_size = false;
                         // Forward the bytes that trailed the reply plus the rest
@@ -1147,7 +1191,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                     const sd_pkt = protocol.Packet.make(.stdin_data, forward);
                     var sd_buf: [4096 + 128 + 64 + 5]u8 = undefined;
                     const sd_ser = sd_pkt.serialize(&sd_buf);
-                    writeServer(server_fd, sd_ser);
+                    queueServerPacket(allocator, &srv_out, server_fd, sd_ser);
                 }
                 if (was_dead) {
                     // The display link is back; ask for a full repaint so any
@@ -1155,7 +1199,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                     const rd_pkt = protocol.Packet.make(.redraw, "");
                     var rd_buf: [128]u8 = undefined;
                     const rd_ser = rd_pkt.serialize(&rd_buf);
-                    writeServer(server_fd, rd_ser);
+                    queueServerPacket(allocator, &srv_out, server_fd, rd_ser);
                 }
             } else if (n == -1) {
                 const err = std.c.errno(n);
@@ -1245,7 +1289,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                                 const rd_pkt = protocol.Packet.make(.redraw, "");
                                 var rd_buf: [128]u8 = undefined;
                                 const rd_ser = rd_pkt.serialize(&rd_buf);
-                                writeServer(server_fd, rd_ser);
+                                queueServerPacket(allocator, &srv_out, server_fd, rd_ser);
                             }
                         }
                     },
@@ -1291,13 +1335,13 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
             }
         }
 
-        if (poll_count == 3 and (pollfds[2].revents & @as(i16, @intCast(std.posix.POLL.OUT))) != 0) {
+        if (pollfds[2].revents & @as(i16, @intCast(std.posix.POLL.OUT)) != 0) {
             if (flushStdout(allocator, stdout_fd, &out_buf) and needs_redraw) {
                 needs_redraw = false;
                 const rd_pkt = protocol.Packet.make(.redraw, "");
                 var rd_buf: [128]u8 = undefined;
                 const rd_ser = rd_pkt.serialize(&rd_buf);
-                writeServer(server_fd, rd_ser);
+                queueServerPacket(allocator, &srv_out, server_fd, rd_ser);
             }
         }
     }
@@ -1335,6 +1379,60 @@ test "sigaction configured with SA_RESTART — bug #236" {
         .flags = std.posix.SA.RESTART,
     };
     try testing.expect((act.flags & std.posix.SA.RESTART) != 0);
+}
+
+test "queueServerPacket preserves framing across partial writes — bug #598" {
+    var srv_out: io.ByteQueue = .{};
+    defer srv_out.deinit(testing.allocator);
+
+    var fds: [2]c_int = undefined;
+    if (std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &fds) != 0) return error.Unexpected;
+    defer _ = std.c.close(fds[0]);
+    defer _ = std.c.close(fds[1]);
+    setNonBlocking(fds[1]);
+    setNonBlocking(fds[0]);
+
+    // Fill the kernel socket buffer with junk until writes EAGAIN.
+    var junk_accepted: usize = 0;
+    var junk_chunk: [65536]u8 = undefined;
+    @memset(&junk_chunk, 'x');
+    while (true) {
+        const n = std.c.write(fds[1], &junk_chunk, junk_chunk.len);
+        if (n <= 0) break;
+        junk_accepted += @intCast(n);
+    }
+
+    // Two packets queued against the full socket: nothing may be dropped
+    // mid-packet (the old writeServer dropped the tail here).
+    var pkt_a: [100]u8 = undefined;
+    @memset(&pkt_a, 'A');
+    var pkt_b: [100]u8 = undefined;
+    @memset(&pkt_b, 'B');
+    queueServerPacket(testing.allocator, &srv_out, fds[1], &pkt_a);
+    queueServerPacket(testing.allocator, &srv_out, fds[1], &pkt_b);
+    try testing.expectEqual(@as(usize, 200), srv_out.len());
+
+    // Drain: read whatever is available, then flush the queue, until empty.
+    // The byte stream must be exactly junk || A*100 || B*100.
+    var collected: std.ArrayList(u8) = .empty;
+    defer collected.deinit(testing.allocator);
+    var buf: [65536]u8 = undefined;
+    var guard: usize = 0;
+    while (guard < 10000) : (guard += 1) {
+        const n = std.c.read(fds[0], &buf, buf.len);
+        if (n > 0) try collected.appendSlice(testing.allocator, buf[0..@intCast(n)]);
+        drainServerOut(fds[1], &srv_out);
+        if (srv_out.len() == 0) {
+            // One last read to collect the tail, then done.
+            const m = std.c.read(fds[0], &buf, buf.len);
+            if (m > 0) try collected.appendSlice(testing.allocator, buf[0..@intCast(m)]);
+            break;
+        }
+    }
+    try testing.expectEqual(@as(usize, 0), srv_out.len());
+    try testing.expectEqual(junk_accepted + 200, collected.items.len);
+    try testing.expectEqualSlices(u8, &pkt_a, collected.items[collected.items.len - 200 ..][0..100]);
+    try testing.expectEqualSlices(u8, &pkt_b, collected.items[collected.items.len - 100 ..]);
 }
 
 test "queueStdout drops the backlog on overflow and sets needs_redraw — bug #298" {
