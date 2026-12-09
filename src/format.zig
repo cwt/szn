@@ -313,6 +313,17 @@ fn expandStyleInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), conten
     var start: usize = 0;
     var i: usize = 0;
     while (i <= content.len) : (i += 1) {
+        // Escaped comma `#,` is also a separator (bug #609): tmux converts
+        // it inside #[…] styles too, so `#[fg=white#,bg=red]` inside a
+        // conditional must not glue the `#` onto the colour name.
+        if (i + 1 < content.len and content[i] == '#' and content[i + 1] == ',') {
+            const part = std.mem.trim(u8, content[start..i], " \t");
+            start = i + 2;
+            i += 1; // loop post-increment steps over the comma
+            if (part.len == 0) continue;
+            try applyStyleAttr(allocator, out, part, ctx);
+            continue;
+        }
         // Split on commas or whitespace (tmux-compatible: #[bold fg=yellow] and
         // #[bold,fg=yellow] both work).
         if (i < content.len and content[i] != ',' and content[i] != ' ' and content[i] != '\t' and content[i] != '\n' and content[i] != '\r') continue;
@@ -1541,6 +1552,20 @@ test "style sequence fg" {
     defer testing.allocator.free(result);
     try testing.expect(std.mem.indexOf(u8, result, "\x1b[") != null);
     try testing.expect(std.mem.indexOf(u8, result, "x") != null);
+}
+
+test "style escaped comma separates attributes — bug #609" {
+    var ctx = Context.init(testing.allocator);
+    defer ctx.deinit();
+    try ctx.set("pane_in_mode", "1");
+
+    // The tmux manual's conditional-style example: the foreground must not
+    // be dropped by the `#,` separator gluing `#` to the colour name.
+    const result = try expand(testing.allocator, "#{?pane_in_mode,#[fg=white#,bg=red],#[bg=blue]}", &ctx);
+    defer testing.allocator.free(result);
+    try testing.expect(std.mem.indexOf(u8, result, "\x1b[38;5;") != null); // fg=white survived
+    try testing.expect(std.mem.indexOf(u8, result, "\x1b[48;5;1m") != null); // bg=red
+    try testing.expect(std.mem.indexOf(u8, result, "48;5;4") == null); // else-branch not taken
 }
 
 test "template cache reuses ops" {
