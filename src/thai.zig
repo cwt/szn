@@ -267,6 +267,41 @@ pub fn isSaraAm(cp: u21) bool {
     return cp == 0x0E33 or cp == 0x0EB3;
 }
 
+/// True if `cp` can head a two-consonant onset cluster (bug #621).
+/// Sonorant/sibilant initials never do (except Indic ศร): excluding them
+/// preserves the syllable boundaries in สวัสดี (ส+ว) and เที่ยว (ย+ว)
+/// that rewrap's break search depends on.
+fn isClusterInitial(cp: u21) bool {
+    return switch (cp) {
+        0x0E07,
+        0x0E0D,
+        0x0E19,
+        0x0E21,
+        0x0E22,
+        0x0E23,
+        0x0E25,
+        0x0E27,
+        0x0E29,
+        0x0E2A,
+        0x0E2B,
+        0x0E2C,
+        0x0E2D,
+        0x0E2E, // Thai sonorants + ส/ษ
+        0x0E87,
+        0x0E8D,
+        0x0E99,
+        0x0EA3,
+        0x0EA5,
+        0x0EA7,
+        0x0EAA,
+        0x0EAB,
+        0x0EAD,
+        0x0EAE, // Lao likewise
+        => false,
+        else => isThaiBase(cp),
+    };
+}
+
 /// Find the end of a Thai or Lao visual cluster starting at position `start`.
 ///
 /// A Tai (Thai or Lao) cluster in the grid has the form:
@@ -307,8 +342,26 @@ pub fn findThaiClusterEnd(line: []const Cell, start: usize) usize {
     if (pos + 2 < line.len and line[pos + 1].char == 0x0E23 and line[pos + 2].char == 0x0E23) {
         pos += 3;
     } else {
-        // Advance past the base
+        // Advance past the base, then consume one optional second
+        // consonant of a two-consonant onset cluster (ปล, กร, คว, ตร /
+        // ປລ, ກຣ, ຄວ) — the set findThaiSyllableStart recognises
+        // (bug #621). Two guards keep syllable boundaries intact: the
+        // second consonant must actually head a vowel (combining vowel
+        // mark on it, or a following vowel right after), and the first
+        // consonant must not be a sonorant/sibilant initial — ย+ว (เที่ยว)
+        // and ส+ว (สวัสดี) are coda+onset across a boundary, not clusters,
+        // and rewrap needs those break points.
         pos += 1;
+        if (pos < line.len and isClusterInitial(base_cp)) {
+            const second = line[pos].char;
+            const is_second = second == 0x0E23 or second == 0x0E25 or second == 0x0E27 or
+                second == 0x0EA3 or second == 0x0EA5 or second == 0x0EA7;
+            if (is_second) {
+                const second_heads_vowel = cellHasVowelMark(line[pos]) or
+                    (pos + 1 < line.len and isThaiFollowingVowel(line[pos + 1].char));
+                if (second_heads_vowel) pos += 1;
+            }
+        }
     }
     if (pos >= line.len) return pos;
 
@@ -476,6 +529,36 @@ test "findThaiClusterEnd: base + Ro Han (รร)" {
         Cell.withChar(0x0E23), // RO RUA
     };
     try testing.expectEqual(@as(usize, 3), findThaiClusterEnd(&line, 0));
+}
+
+test "findThaiClusterEnd: two-consonant onset clusters — bug #621" {
+    // ปลา: PO PLA + SARA AA — the whole onset+vowel is one cluster.
+    var line = [_]Cell{
+        Cell.withChar(0x0E1B), // PO PLA
+        Cell.withChar(0x0E25), // LO LING
+        Cell.withChar(0x0E32), // SARA AA
+    };
+    try testing.expectEqual(@as(usize, 3), findThaiClusterEnd(&line, 0));
+
+    // กรุง: KO KAI + RO RUA onset cluster; SARA U rides as a combining
+    // mark on RO RUA (real grid layout), then NGO NGU is the coda.
+    var line2 = [_]Cell{
+        Cell.withChar(0x0E01), // KO KAI
+        Cell.withChar(0x0E23), // RO RUA
+        Cell.withChar(0x0E07), // NGO NGU
+    };
+    line2[1].comb1 = char_width.combiningIndex(0x0E38); // SARA U on RO RUA
+    try testing.expectEqual(@as(usize, 2), findThaiClusterEnd(&line2, 0));
+
+    // ปะลา: PO PLA + SARA A + LO LING + SARA AA — two syllables; the first
+    // cluster must stop after the vowel, not swallow the next onset.
+    var line3 = [_]Cell{
+        Cell.withChar(0x0E1B), // PO PLA
+        Cell.withChar(0x0E30), // SARA A
+        Cell.withChar(0x0E25), // LO LING
+        Cell.withChar(0x0E32), // SARA AA
+    };
+    try testing.expectEqual(@as(usize, 2), findThaiClusterEnd(&line3, 0));
 }
 
 test "findThaiClusterEnd: leading vowel + base + following vowel" {
