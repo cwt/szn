@@ -62,6 +62,9 @@ pub const Store = struct {
     /// and its URI updated; anonymous links always get a fresh ID.
     pub fn put(self: *Store, uri: []const u8, params: []const u8) Error!Id {
         if (uri.len == 0 or uri.len > MAX_URI_LEN) return none;
+        // Params are retained verbatim (plus the id name as a key); cap them
+        // like the URI or a pane can pin ~1MiB x MAX_LINKS (bug #620).
+        if (params.len > MAX_URI_LEN) return none;
         if (self.entries.items.len >= MAX_LINKS) return none;
 
         const name = idName(params);
@@ -152,6 +155,23 @@ test "invalid ids return no URI and emit no sequence" {
     try testing.expect(store.getUri(99) == null);
     var buf: [64]u8 = undefined;
     try testing.expect(store.formatOsc(none, &buf) == null);
+}
+
+test "oversized params are ignored — bug #620" {
+    var store = Store.init(testing.allocator);
+    defer store.deinit();
+
+    var big_params: [MAX_URI_LEN + 1]u8 = undefined;
+    @memcpy(big_params[0..3], "id=");
+    @memset(big_params[3..], 'x');
+    try testing.expectEqual(none, try store.put("https://example.com/a", &big_params));
+    try testing.expectEqual(@as(usize, 0), store.entries.items.len);
+
+    // Exactly at the cap is accepted (named params are retained verbatim).
+    const ok_params = big_params[0..MAX_URI_LEN];
+    const id = try store.put("https://example.com/a", ok_params);
+    try testing.expect(id != none);
+    try testing.expectEqual(@as(usize, MAX_URI_LEN), store.getParam(id).?.len);
 }
 
 test "oversized URIs are ignored" {
