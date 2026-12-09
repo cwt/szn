@@ -204,11 +204,12 @@ pub const InputParser = struct {
 
     fn advanceGround(self: *InputParser, byte: u8) Error!void {
         switch (byte) {
-            0x00...0x06, 0x0B, 0x0C, 0x0E...0x1A, 0x1C...0x1F => {},
+            0x00...0x06, 0x0E...0x1A, 0x1C...0x1F => {},
             0x07 => {},
             0x08 => try self.screen.writeChar(0x08),
             0x09 => try self.screen.writeChar('\t'),
-            0x0A => try self.screen.writeChar('\n'),
+            // VT/FF act as LF, matching tmux input_c0_dispatch (bug #594).
+            0x0A, 0x0B, 0x0C => try self.screen.writeChar('\n'),
             0x0D => try self.screen.writeChar('\r'),
             0x1B => {
                 self.state = .esc;
@@ -1182,6 +1183,19 @@ test "NEL (0x85) resets the column before moving down — bug #524" {
     try parser.feed("\x84");
     try testing.expectEqual(@as(u32, 2), screen.cursor.x);
     try testing.expectEqual(@as(u32, 2), screen.cursor.y);
+}
+
+test "VT and FF act as LF — bug #594" {
+    var screen = try Screen.init(testing.allocator, 10, 3);
+    defer screen.deinit();
+    var parser = InputParser.init(&screen);
+
+    // LF/VT/FF index down keeping the column (no implicit CR, as in tmux
+    // without MODE_CRLF): a(0,0), b(1,1), c(2,2).
+    try parser.feed("a\x0bb\x0cc");
+    try testing.expectEqual(@as(u21, 'a'), screen.grid.getCell(0, 0).char);
+    try testing.expectEqual(@as(u21, 'b'), screen.grid.getCell(1, 1).char);
+    try testing.expectEqual(@as(u21, 'c'), screen.grid.getCell(2, 2).char);
 }
 
 test "stray C1 bytes are ignored, not escape introducers — bug #592" {
