@@ -700,10 +700,24 @@ pub const Display = struct {
     /// Map a pane-local hyperlink ID into the merged screen's ID space. IDs
     /// are per-screen, so cells copied into the merged grid must carry an ID
     /// from the merged store before the renderer can emit OSC 8 for them.
+    ///
+    /// Named ids are namespaced by the source store's address before being
+    /// put into the merged store (bug #584): every pane's first anonymous
+    /// link presents the synthetic `id=1`, and `Store.put` treats a repeated
+    /// name as "update the URI" — without namespacing, pane B's remap would
+    /// overwrite pane A's URI in the one merged entry both panes reference.
+    /// Trailing `:params` after the id name are preserved.
     fn remapLink(id: hyperlink.Id, src: *const hyperlink.Store, dst: *hyperlink.Store) hyperlink.Id {
         if (id == hyperlink.none) return hyperlink.none;
         const uri = src.getUri(id) orelse return hyperlink.none;
         const params = src.getParam(id) orelse "";
+        if (std.mem.startsWith(u8, params, "id=")) {
+            const rest = params[3..];
+            const name_end = std.mem.indexOfScalar(u8, rest, ':') orelse rest.len;
+            const namespaced = std.fmt.allocPrint(dst.allocator, "id=p{x}-{s}{s}", .{ @intFromPtr(src), rest[0..name_end], rest[name_end..] }) catch return hyperlink.none;
+            defer dst.allocator.free(namespaced);
+            return dst.put(uri, namespaced) catch hyperlink.none;
+        }
         return dst.put(uri, params) catch hyperlink.none;
     }
 
@@ -1413,7 +1427,46 @@ test "renderAll remaps pane hyperlinks into the merged screen" {
     };
     try display.renderAll(allocator, &bounds, pane, "sess", &windows, &win, &node, theme, null, false, "", 0, false, false, null, true);
 
-    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "\x1b]8;id=merge;https://example.com/merged\x1b\\") != null);
+    // The merged store namespaces the id per source pane (bug #584), so the
+    // emitted param is `id=p<src>-merge`, not the pane-local `id=merge`.
+    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "\x1b]8;id=p") != null);
+    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "-merge;https://example.com/merged\x1b\\") != null);
+}
+
+test "remapLink namespaces ids per pane so anonymous links cannot collide — bug #584" {
+    const allocator = std.testing.allocator;
+    var src_a = hyperlink.Store.init(allocator);
+    defer src_a.deinit();
+    var src_b = hyperlink.Store.init(allocator);
+    defer src_b.deinit();
+    var dst = hyperlink.Store.init(allocator);
+    defer dst.deinit();
+
+    // Both panes' first anonymous links get the synthetic pane-local id=1.
+    const a_id = try src_a.put("https://example.com/a", "");
+    const b_id = try src_b.put("https://example.com/b", "");
+    try testing.expectEqualStrings("id=1", src_a.getParam(a_id).?);
+    try testing.expectEqualStrings("id=1", src_b.getParam(b_id).?);
+
+    const ma = Display.remapLink(a_id, &src_a, &dst);
+    const mb = Display.remapLink(b_id, &src_b, &dst);
+    try testing.expect(ma != hyperlink.none and mb != hyperlink.none);
+    try testing.expect(ma != mb);
+    try testing.expectEqualStrings("https://example.com/a", dst.getUri(ma).?);
+    try testing.expectEqualStrings("https://example.com/b", dst.getUri(mb).?);
+
+    // Remapping A again (next frame) reuses A's merged entry, URIs intact.
+    const ma2 = Display.remapLink(a_id, &src_a, &dst);
+    try testing.expectEqual(ma, ma2);
+    try testing.expectEqualStrings("https://example.com/a", dst.getUri(ma).?);
+    try testing.expectEqualStrings("https://example.com/b", dst.getUri(mb).?);
+
+    // Named ids with trailing params are namespaced too, params preserved.
+    const named = try src_a.put("https://example.com/n", "id=docs:foo=bar");
+    const mn = Display.remapLink(named, &src_a, &dst);
+    try testing.expect(std.mem.startsWith(u8, dst.getParam(mn).?, "id=p"));
+    try testing.expect(std.mem.endsWith(u8, dst.getParam(mn).?, "-docs:foo=bar"));
+    try testing.expectEqualStrings("https://example.com/n", dst.getUri(mn).?);
 }
 
 test "renderContent delta SGR emissions emit 39 and 49 default resets" {
