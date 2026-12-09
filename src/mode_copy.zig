@@ -374,6 +374,12 @@ pub const CopyMode = struct {
             while (x <= line_end) : (x += 1) {
                 const cell = self.getCellAtY_i64(grid, x, y_i64);
                 if (cell.is_padding) continue;
+                // Sixel marker cells reuse char(=image id)/comb(=dx,dy);
+                // encode as a blank like lineBytes does (bug #618).
+                if (cell.attr.sixel) {
+                    try result.append(allocator, ' ');
+                    continue;
+                }
                 if (cell.char != 0 and cell.char != ' ') {
                     var buf: [4]u8 = undefined;
                     const len = std.unicode.utf8Encode(cell.char, &buf) catch {
@@ -1164,6 +1170,32 @@ test "yank selection single line" {
     const result = try cm.yankSelection(testing.allocator, &g);
     defer testing.allocator.free(result);
     try testing.expectEqualStrings("Hi", result);
+}
+
+test "yank selection encodes sixel marker cells as blanks — bug #618" {
+    var cm = CopyMode.init(.vi);
+    var g = try Grid.init(testing.allocator, 10, 3);
+    defer g.deinit();
+
+    g.writeChar(0, 0, 'A');
+    // Sixel marker: char carries the image id, comb1/comb2 the dx/dy.
+    g.lines.items[0].cells.items[1].char = 0x1234;
+    g.lines.items[0].cells.items[1].attr.sixel = true;
+    g.lines.items[0].cells.items[1].comb1 = 1;
+    g.lines.items[0].cells.items[1].comb2 = 2;
+    g.writeChar(2, 0, 'B');
+
+    cm.selection = .{
+        .start_x = 0,
+        .start_y = 0,
+        .end_x = 2,
+        .end_y = 0,
+        .active = true,
+    };
+
+    const result = try cm.yankSelection(testing.allocator, &g);
+    defer testing.allocator.free(result);
+    try testing.expectEqualStrings("A B", result);
 }
 
 test "yank selection wrapped lines merges lines and trims right spaces" {
