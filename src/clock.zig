@@ -17,8 +17,15 @@ const Tm = extern struct {
     tm_wday: c_int,
     tm_yday: c_int,
     tm_isdst: c_int,
-    // OS-dependent extras follow, but we don't need them
+    // glibc, musl and Darwin all append these on LP64 (56 bytes total).
+    // Omitting them lets localtime_r write 20 bytes past this struct (bug #596).
+    tm_gmtoff: c_long,
+    tm_zone: [*:0]const u8,
 };
+
+comptime {
+    if (@sizeOf(usize) == 8) std.debug.assert(@sizeOf(Tm) == 56);
+}
 
 const digit_rows = [10][5]u6{
     // 0: "█████"
