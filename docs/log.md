@@ -7,10 +7,10 @@ sources:
   - docs/
 verified: machine-confirmed
 tags: [log, changelog, okf]
-timestamp: 2026-12-09T10:30:00Z
+timestamp: 2026-12-09T20:10:28Z
 generated:
-  by: antigravity/gemini
-  at: "2026-12-09T10:30:00Z"
+  by: opencode/muse-ember-1.1-free
+  at: "2026-12-09T20:10:28Z"
 ---
 
 # Documentation Bundle Log
@@ -19,6 +19,7 @@ This file tracks all modifications, extensions, and updates to the `szn` documen
 
 | Timestamp | Document | Action | Description |
 |---|---|---|---|
+| 2026-12-09T20:10:28Z | [bugs/581-623](development/bugs/), [bugs/index.md](development/bugs/index.md) | Created | Filed 43 findings (#581–#623) from the 2026-12-10 deep-audit sweep (5 parallel subsystem passes plus line-by-line re-verification against live source and tmux): 1 CRITICAL (hand-declared 36-byte `Tm` — `localtime_r` stack smash in `format.zig`/`clock.zig`), 3 HIGH (stale-PTy-event fd eviction regressing #400, `Pane.writeInput` EAGAIN server-freeze loop, always-truthy bare-name format conditionals), and 39 MEDIUM/LOW findings (render packet cap, hyperlink store collisions/leaks, sixel anchor/history bookkeeping, IL/DL region guard, C1/VT/FF/ED-EL input edges, DECSC rendition, writeServer partial-write desync, MessageReader BufferFull disconnect, daemon-startup race, OscColourFilter stall anchoring, socket_path fallback, diverged dead SGR table, log EINTR/SA_RESTART, chained conditionals, literal `s///`, `-T` table validation, style `#,`, `select-window -t`, BTab, paste-buffer, config `#` truncation, strftime flags, layout depth cap, session resize rollback, swapRemove ordering, yank sixel garbage, backward-search wrap, hyperlink params bound, Thai onset clusters, rotatePanes desync, and socket-test isolation). Regenerated `bugs/index.md` summary tables (**621 entries — 553 resolved / 25 false_positive / 43 open**). |
 | 2026-12-09T10:30:00Z | [580.md](development/bugs/580.md), [bugs/index.md](development/bugs/index.md), [ipc-protocol.md](ipc-protocol.md), [input.zig](https://github.com/cwt/szn/blob/main/src/input.zig), [main.zig](https://github.com/cwt/szn/blob/main/src/main.zig), [server.zig](https://github.com/cwt/szn/blob/main/src/server/server.zig), [protocol.zig](https://github.com/cwt/szn/blob/main/src/server/protocol.zig) | Created / Resolved | Filed and resolved #580: added OSC 10/11 foreground/background colour query and reply support (client attach-time OSC 10/11 probe + streaming `OscColourFilter`, `term_colours` `0x0B` IPC packet, per-`DisplayClient` colour storage, and `InputParser.dispatchOsc` 16-bit X11 RGB replies matching BEL/ST terminators) with 5 new unit tests (`1,145/1,145` passing on both Zig 0.16.0 and 0.17.1, plus Linux `x86_64`/`aarch64`/`riscv64` cross-builds). Updated `bugs/index.md` (**578 entries — 553 resolved / 25 false_positive / 0 open**) and documented `0x0B` in `ipc-protocol.md`. |
 | 2026-12-03T08:12:00Z | [v0.13.1.md](releases/v0.13.1.md), [releases/index.md](releases/index.md) | Created / Updated | Created release notes for v0.13.1 (raw Linux `TCGETS`/`TCSETS` termios ioctls fixing 16B glibc stack overflow on `riscv64` Release builds, `std.mem.zeroes` speed-field init, `TCSA` validation, 3 `compat.zig` unit tests, and `.copr/Makefile` tarball hygiene) and linked it from the releases index. |
 | 2026-12-03T08:12:00Z | [README.md](https://github.com/cwt/szn/blob/main/README.md), [AGENTS.md](https://github.com/cwt/szn/blob/main/AGENTS.md), [build-run.md](build-run.md), [architecture.md](architecture.md), [progress.md](development/progress.md), [build.zig.zon](https://github.com/cwt/szn/blob/main/build.zig.zon), [szn.spec](https://github.com/cwt/szn/blob/main/szn.spec), [.copr/Makefile](https://github.com/cwt/szn/blob/main/.copr/Makefile) | Updated | Bumped version to 0.13.1; refreshed test count (`1,140`) and stripped Linux binary size (`1,079,104` bytes on Zig 0.17.1); replaced outdated `std.posix` termios guidance with `compat.tcgetattr`/`tcsetattr` raw Linux ioctl shim across docs and `AGENTS.md`; synced `.copr/Makefile` exclusions with `.gitignore`. |
