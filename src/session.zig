@@ -95,8 +95,11 @@ pub const Session = struct {
             self.height = old_height;
         }
         for (self.windows.items) |win| {
-            try win.resize(new_width, new_height);
+            // Count the attempted window BEFORE the try (bug #616): the
+            // rollback range must include the window that fails, not just
+            // the ones that succeeded before it.
             i += 1;
+            try win.resize(new_width, new_height);
         }
         self.width = new_width;
         self.height = new_height;
@@ -310,6 +313,65 @@ test "session resize updates all windows — bug #412" {
     for (session.windows.items) |w| {
         try testing.expectEqual(@as(u32, 100), w.width);
         try testing.expectEqual(@as(u32, 30), w.height);
+    }
+}
+
+test "session resize rollback restores the failing window too — bug #616" {
+    var session: Session = undefined;
+    try session.init(testing.allocator, 1, "test-616", 80, 24, null, null);
+    defer session.deinit(testing.allocator);
+
+    const win2 = try session.newWindow(testing.allocator, "win2");
+
+    // Fail exactly the first allocation win2 attempts (resizeNode's stack
+    // append) so its resize fails after win1 succeeded; the rollback retry
+    // must then succeed. (std.testing.FailingAllocator is sticky-fail and
+    // would also break the rollback.)
+    const FailOnce = struct {
+        backing: std.mem.Allocator,
+        armed: bool = true,
+        fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (self.armed) {
+                self.armed = false;
+                return null;
+            }
+            return self.backing.rawAlloc(len, alignment, ret_addr);
+        }
+        fn resize(ctx: *anyopaque, buf: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.backing.rawResize(buf, alignment, new_len, ret_addr);
+        }
+        fn remap(ctx: *anyopaque, buf: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.backing.rawRemap(buf, alignment, new_len, ret_addr);
+        }
+        fn free(ctx: *anyopaque, buf: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.backing.rawFree(buf, alignment, ret_addr);
+        }
+        fn allocator(self: *@This()) std.mem.Allocator {
+            return .{ .ptr = self, .vtable = &.{
+                .alloc = alloc,
+                .resize = resize,
+                .remap = remap,
+                .free = free,
+            } };
+        }
+    };
+    var fail_once = FailOnce{ .backing = testing.allocator };
+    win2.allocator = fail_once.allocator();
+    try testing.expectError(error.OutOfMemory, session.resize(100, 30));
+    win2.allocator = testing.allocator;
+
+    // Everything — session, both windows, both layouts — is back at 80x24.
+    try testing.expectEqual(@as(u32, 80), session.width);
+    try testing.expectEqual(@as(u32, 24), session.height);
+    for (session.windows.items) |w| {
+        try testing.expectEqual(@as(u32, 80), w.width);
+        try testing.expectEqual(@as(u32, 24), w.height);
+        try testing.expectEqual(@as(u32, 80), w.layout.width);
+        try testing.expectEqual(@as(u32, 24), w.layout.height);
     }
 }
 

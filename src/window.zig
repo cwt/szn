@@ -385,10 +385,22 @@ pub const Window = struct {
     }
 
     pub fn resize(self: *Window, new_width: u32, new_height: u32) Error!void {
+        const old_width = self.width;
+        const old_height = self.height;
         self.width = new_width;
         self.height = new_height;
         self.layout.width = new_width;
         self.layout.height = new_height;
+        // Roll the committed dims back on failure (bug #616): without this
+        // the window permanently disagrees with its session when
+        // resizeNode fails part-way through.
+        errdefer {
+            self.width = old_width;
+            self.height = old_height;
+            self.layout.width = old_width;
+            self.layout.height = old_height;
+            self.invalidateBorderFormat();
+        }
         if (self.panes.items.len == 0) return;
         try self.resizeNode(self.layout.root, new_width, new_height);
     }
