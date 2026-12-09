@@ -1474,6 +1474,8 @@ pub const Screen = struct {
         // bug #278: decrement refcounts exactly once for the discarded bottom
         // lines (reused as the new blank lines at `y .. y + count`).
         try self.rotateRegionDown(y, bottom, count, self.eraseCell());
+        // Sixel anchors must follow the content shift (bug #588, cf. #387).
+        self.shiftSixelAnchors(@as(i32, @intCast(count)), .{ y, bottom });
         self.dirty = true;
     }
 
@@ -1487,6 +1489,8 @@ pub const Screen = struct {
         // bug #279: surviving lines shift up without releasing refcounts; only
         // the `count` discarded lines rotated to the bottom release refcounts.
         try self.rotateRegionUp(y, bottom, count, self.eraseCell());
+        // Sixel anchors must follow the content shift (bug #588, cf. #387).
+        self.shiftSixelAnchors(-@as(i32, @intCast(count)), .{ y, bottom });
         self.dirty = true;
     }
 
@@ -2939,6 +2943,36 @@ test "scrollUpInRegion and advanceLine shift sixel image anchor_row — bug #434
 
     // Sixel anchor should have shifted from 10 to 9
     try testing.expectEqual(@as(i32, 9), screen.sixel_images[0].?.anchor_row);
+}
+
+test "insertLines and deleteLines shift sixel anchors with their content — bug #588" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+
+    // Image above the region and one inside it.
+    screen.cursor.y = 2;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqTOP\x1b\\"), 10, 20);
+    screen.cursor.y = 10;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqMID\x1b\\"), 10, 20);
+    try testing.expectEqual(@as(i32, 2), screen.sixel_images[0].?.anchor_row);
+    try testing.expectEqual(@as(i32, 10), screen.sixel_images[1].?.anchor_row);
+
+    screen.setScrollRegion(5, 15);
+
+    // IL at row 5 pushes the in-region image down by 2; the image above
+    // the region must not move.
+    screen.cursor.y = 5;
+    try screen.insertLines(2);
+    try testing.expectEqual(@as(i32, 2), screen.sixel_images[0].?.anchor_row);
+    try testing.expectEqual(@as(i32, 12), screen.sixel_images[1].?.anchor_row);
+
+    // DL at row 5 pulls it back up by 1.
+    try screen.deleteLines(1);
+    try testing.expectEqual(@as(i32, 2), screen.sixel_images[0].?.anchor_row);
+    try testing.expectEqual(@as(i32, 11), screen.sixel_images[1].?.anchor_row);
 }
 
 test "region scroll does not shift sixel anchors outside scroll region — bug #492" {
