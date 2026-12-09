@@ -686,7 +686,7 @@ const OscColourFilter = struct {
     want_fg: bool = false,
     want_bg: bool = false,
     started_ms: i64 = 0,
-    esc_started_ms: i64 = 0,
+    last_byte_ms: i64 = 0,
     buf: [128]u8 = undefined,
     len: usize = 0,
     fg: ?[3]u8 = null,
@@ -697,7 +697,7 @@ const OscColourFilter = struct {
         self.want_fg = true;
         self.want_bg = true;
         self.started_ms = now_ms;
-        self.esc_started_ms = now_ms;
+        self.last_byte_ms = now_ms;
         self.len = 0;
         self.dirty = false;
     }
@@ -753,7 +753,7 @@ const OscColourFilter = struct {
                 if ((self.want_fg or self.want_bg) and b == 0x1b) {
                     self.buf[0] = 0x1b;
                     self.len = 1;
-                    self.esc_started_ms = now_ms;
+                    self.last_byte_ms = now_ms;
                 } else {
                     appendByte(out, &pos, b);
                 }
@@ -771,12 +771,13 @@ const OscColourFilter = struct {
                 if (matched) {
                     self.buf[self.len] = b;
                     self.len += 1;
+                    self.last_byte_ms = now_ms;
                 } else {
                     self.flushBuf(out, &pos);
                     if ((self.want_fg or self.want_bg) and b == 0x1b) {
                         self.buf[0] = 0x1b;
                         self.len = 1;
-                        self.esc_started_ms = now_ms;
+                        self.last_byte_ms = now_ms;
                     } else {
                         appendByte(out, &pos, b);
                     }
@@ -793,7 +794,7 @@ const OscColourFilter = struct {
                     if ((self.want_fg or self.want_bg) and b == 0x1b) {
                         self.buf[0] = 0x1b;
                         self.len = 1;
-                        self.esc_started_ms = now_ms;
+                        self.last_byte_ms = now_ms;
                     } else {
                         appendByte(out, &pos, b);
                     }
@@ -807,12 +808,13 @@ const OscColourFilter = struct {
                 if (self.len < self.buf.len) {
                     self.buf[self.len] = 0x1b;
                     self.len += 1;
+                    self.last_byte_ms = now_ms;
                 } else {
                     self.flushBuf(out, &pos);
                     if (self.want_fg or self.want_bg) {
                         self.buf[0] = 0x1b;
                         self.len = 1;
-                        self.esc_started_ms = now_ms;
+                        self.last_byte_ms = now_ms;
                     } else {
                         appendByte(out, &pos, b);
                     }
@@ -820,6 +822,7 @@ const OscColourFilter = struct {
             } else if (b >= 0x20 and b <= 0x7E and self.len < self.buf.len) {
                 self.buf[self.len] = b;
                 self.len += 1;
+                self.last_byte_ms = now_ms;
             } else {
                 self.flushBuf(out, &pos);
                 appendByte(out, &pos, b);
@@ -831,13 +834,20 @@ const OscColourFilter = struct {
     fn flushExpired(self: *OscColourFilter, now_ms: i64, out: []u8) []const u8 {
         if (!self.active()) return out[0..0];
         var pos: usize = 0;
+        // Probe expiry (bug #601): stop WAITING for replies, but do not
+        // flush a reply already in flight — the stall timer (anchored at
+        // the last byte, below) or its terminator will resolve it, and
+        // flushing mid-sequence loses the colour and leaks raw bytes.
         if ((self.want_fg or self.want_bg) and now_ms - self.started_ms > PROBE_TIMEOUT_MS) {
             self.want_fg = false;
             self.want_bg = false;
+            if (self.len >= 5) return out[0..0];
             self.flushBuf(out, &pos);
             return out[0..pos];
         }
-        if (self.len > 0 and now_ms - self.esc_started_ms > ESC_STALL_MS) {
+        // Stall: measured from the LAST byte received (bug #601), not from
+        // sequence start, so slow/dribbling replies over ssh/mosh survive.
+        if (self.len > 0 and now_ms - self.last_byte_ms > ESC_STALL_MS) {
             self.flushBuf(out, &pos);
             return out[0..pos];
         }
@@ -1780,5 +1790,23 @@ test "OscColourFilter consumes split and interleaved OSC 10/11 replies without c
         try testing.expect(f.active()); // still awaiting probe until PROBE_TIMEOUT_MS
         try testing.expectEqualStrings("", f.flushExpired(1501, &out));
         try testing.expect(!f.active());
+    }
+
+    // 5) Dribbling reply: total duration > ESC_STALL_MS but each gap is
+    // shorter — the stall timer tracks the last byte, not sequence start
+    // (bug #601). A reply in flight at probe expiry is held, not flushed.
+    {
+        var f = OscColourFilter{};
+        f.start(2000);
+        try testing.expectEqualStrings("", f.filter("\x1b]10;rgb:12", &out, 2010));
+        try testing.expectEqualStrings("", f.flushExpired(2045, &out));
+        try testing.expectEqualStrings("", f.filter("34/56", &out, 2055));
+        try testing.expectEqualStrings("", f.flushExpired(2090, &out));
+        // Probe expiry at 2500 while mid-body: held, not forwarded.
+        try testing.expectEqualStrings("", f.flushExpired(2600, &out));
+        try testing.expect(f.active());
+        try testing.expectEqualStrings("", f.filter("78/9abc\x07", &out, 2650));
+        const upd = f.takePendingUpdate().?;
+        try testing.expectEqualDeep([3]u8{ 0x12, 0x56, 0x9a }, upd.fg.?);
     }
 }
