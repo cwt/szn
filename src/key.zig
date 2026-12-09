@@ -451,6 +451,7 @@ pub fn parseKeyName(name: []const u8) !Key {
     if (std.mem.eql(u8, remaining, "Space")) return Key{ .char = .{ .code = ' ', .mod = mod } };
     if (std.mem.eql(u8, remaining, "BSpace")) return Key{ .special = .{ .key = .backspace, .mod = mod } };
     if (std.mem.eql(u8, remaining, "Tab")) return Key{ .special = .{ .key = .tab, .mod = mod } };
+    if (std.mem.eql(u8, remaining, "BTab")) return Key{ .special = .{ .key = .btab, .mod = mod } }; // bug #611
     if (std.mem.eql(u8, remaining, "Enter")) return Key{ .special = .{ .key = .enter, .mod = mod } };
     if (std.mem.eql(u8, remaining, "Escape")) return Key{ .special = .{ .key = .escape, .mod = mod } };
     if (std.mem.eql(u8, remaining, "Home")) return Key{ .special = .{ .key = .home, .mod = mod } };
@@ -600,6 +601,32 @@ test "parse insert delete" {
 test "parse btab (shift tab)" {
     const key = try parse("\x1b[Z");
     try testing.expectEqual(.btab, key.special.key);
+}
+
+test "BTab name parses and round-trips through format — bug #611" {
+    const parsed = try parseKeyName("BTab");
+    try testing.expectEqual(.btab, parsed.special.key);
+
+    var buf: [32]u8 = undefined;
+    const formatted = format(parsed, &buf);
+    try testing.expectEqualStrings("BTab", formatted);
+    try testing.expectEqual(parsed, try parseKeyName(formatted));
+}
+
+test "special and arrow key names round-trip through format — bug #611" {
+    var buf: [32]u8 = undefined;
+    const specials = [_]Special{ .tab, .btab, .enter, .escape, .backspace, .home, .end, .page_up, .page_down, .insert, .delete_ };
+    for (specials) |sk| {
+        const key = Key{ .special = .{ .key = sk, .mod = .{} } };
+        const name = format(key, &buf);
+        try testing.expectEqual(key, try parseKeyName(name));
+    }
+    const arrows = [_]Arrow{ .up, .down, .left, .right };
+    for (arrows) |ak| {
+        const key = Key{ .arrow = .{ .key = ak, .mod = .{} } };
+        const name = format(key, &buf);
+        try testing.expectEqual(key, try parseKeyName(name));
+    }
 }
 
 test "parse ss3 function keys" {
