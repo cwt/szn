@@ -584,6 +584,249 @@ fn parseCellSizeResponse(data: []const u8, sx: u32, sy: u32) ?CellSize {
     return .{ .h = @max(px_h / sy, 1), .w = @max(px_w / sx, 1) };
 }
 
+fn sendTermColours(server_fd: i32, colours: protocol.TermColours) void {
+    var payload: [protocol.TermColours.PAYLOAD_LEN]u8 = undefined;
+    colours.encode(&payload);
+    const pkt = protocol.Packet.make(.term_colours, &payload);
+    var buf: [32]u8 = undefined;
+    const ser = pkt.serialize(&buf);
+    writeServer(server_fd, ser);
+}
+
+/// Parse 1..4 X11 hex digits and scale proportionally to 0..255.
+fn parseX11HexChannel(digits: []const u8) ?u8 {
+    if (digits.len == 0 or digits.len > 4) return null;
+    var val: u32 = 0;
+    for (digits) |ch| {
+        const nibble: u32 = switch (ch) {
+            '0'...'9' => ch - '0',
+            'a'...'f' => ch - 'a' + 10,
+            'A'...'F' => ch - 'A' + 10,
+            else => return null,
+        };
+        val = (val << 4) | nibble;
+    }
+    const max_val: u32 = (@as(u32, 1) << @intCast(4 * digits.len)) - 1;
+    return @intCast((val * 255 + max_val / 2) / max_val);
+}
+
+/// Parse an X11 colour string returned by an OSC 10 / OSC 11 terminal reply:
+/// `rgb:r/g/b`, `rgba:r/g/b/a`, or `#rgb` / `#rrggbb` / `#rrrgggbbb` / `#rrrrggggbbbb`.
+fn parseOscColourValue(raw: []const u8) ?[3]u8 {
+    if (raw.len >= 4 and std.ascii.eqlIgnoreCase(raw[0..4], "rgb:")) {
+        var it = std.mem.splitScalar(u8, raw[4..], '/');
+        const r_str = it.next() orelse return null;
+        const g_str = it.next() orelse return null;
+        const b_str = it.next() orelse return null;
+        if (it.next() != null) return null;
+        return .{
+            parseX11HexChannel(r_str) orelse return null,
+            parseX11HexChannel(g_str) orelse return null,
+            parseX11HexChannel(b_str) orelse return null,
+        };
+    }
+    if (raw.len >= 5 and std.ascii.eqlIgnoreCase(raw[0..5], "rgba:")) {
+        var it = std.mem.splitScalar(u8, raw[5..], '/');
+        const r_str = it.next() orelse return null;
+        const g_str = it.next() orelse return null;
+        const b_str = it.next() orelse return null;
+        const a_str = it.next() orelse return null;
+        if (it.next() != null) return null;
+        _ = parseX11HexChannel(a_str) orelse return null;
+        return .{
+            parseX11HexChannel(r_str) orelse return null,
+            parseX11HexChannel(g_str) orelse return null,
+            parseX11HexChannel(b_str) orelse return null,
+        };
+    }
+    if (raw.len >= 4 and raw[0] == '#') {
+        const hex = raw[1..];
+        if (hex.len != 3 and hex.len != 6 and hex.len != 9 and hex.len != 12) return null;
+        const step = hex.len / 3;
+        return .{
+            parseX11HexChannel(hex[0..step]) orelse return null,
+            parseX11HexChannel(hex[step .. 2 * step]) orelse return null,
+            parseX11HexChannel(hex[2 * step .. 3 * step]) orelse return null,
+        };
+    }
+    return null;
+}
+
+/// Streaming client-side stdin filter that consumes outer-terminal OSC 10/11
+/// replies (`ESC ] 10|11 ; <colour> (BEL|ST)`) after attach while forwarding
+/// all user input, CSI sequences, and mouse events untouched (bug #580).
+const OscColourFilter = struct {
+    const PROBE_TIMEOUT_MS: i64 = 500;
+    const ESC_STALL_MS: i64 = 50;
+
+    want_fg: bool = false,
+    want_bg: bool = false,
+    started_ms: i64 = 0,
+    esc_started_ms: i64 = 0,
+    buf: [128]u8 = undefined,
+    len: usize = 0,
+    fg: ?[3]u8 = null,
+    bg: ?[3]u8 = null,
+    dirty: bool = false,
+
+    fn start(self: *OscColourFilter, now_ms: i64) void {
+        self.want_fg = true;
+        self.want_bg = true;
+        self.started_ms = now_ms;
+        self.esc_started_ms = now_ms;
+        self.len = 0;
+        self.dirty = false;
+    }
+
+    fn active(self: *const OscColourFilter) bool {
+        return self.want_fg or self.want_bg or self.len > 0;
+    }
+
+    fn appendByte(out: []u8, pos: *usize, b: u8) void {
+        if (pos.* < out.len) {
+            out[pos.*] = b;
+            pos.* += 1;
+        }
+    }
+
+    fn flushBuf(self: *OscColourFilter, out: []u8, pos: *usize) void {
+        const copy_len = @min(self.len, out.len - pos.*);
+        if (copy_len > 0) {
+            @memcpy(out[pos.*..][0..copy_len], self.buf[0..copy_len]);
+            pos.* += copy_len;
+        }
+        self.len = 0;
+    }
+
+    fn finishOsc(self: *OscColourFilter, payload: []const u8) void {
+        const is_fg = self.buf[3] == '0';
+        if (parseOscColourValue(payload)) |rgb| {
+            if (is_fg) {
+                self.fg = rgb;
+            } else {
+                self.bg = rgb;
+            }
+            self.dirty = true;
+        }
+        if (is_fg) {
+            self.want_fg = false;
+        } else {
+            self.want_bg = false;
+        }
+        self.len = 0;
+    }
+
+    fn filter(self: *OscColourFilter, input: []const u8, out: []u8, now_ms: i64) []const u8 {
+        if (!self.active()) {
+            const copy_len = @min(input.len, out.len);
+            if (copy_len > 0) @memcpy(out[0..copy_len], input[0..copy_len]);
+            return out[0..copy_len];
+        }
+
+        var pos: usize = 0;
+        for (input) |b| {
+            if (self.len == 0) {
+                if ((self.want_fg or self.want_bg) and b == 0x1b) {
+                    self.buf[0] = 0x1b;
+                    self.len = 1;
+                    self.esc_started_ms = now_ms;
+                } else {
+                    appendByte(out, &pos, b);
+                }
+                continue;
+            }
+
+            if (self.len < 5) {
+                const matched = switch (self.len) {
+                    1 => b == ']',
+                    2 => b == '1',
+                    3 => b == '0' or b == '1',
+                    4 => b == ';',
+                    else => false,
+                };
+                if (matched) {
+                    self.buf[self.len] = b;
+                    self.len += 1;
+                } else {
+                    self.flushBuf(out, &pos);
+                    if ((self.want_fg or self.want_bg) and b == 0x1b) {
+                        self.buf[0] = 0x1b;
+                        self.len = 1;
+                        self.esc_started_ms = now_ms;
+                    } else {
+                        appendByte(out, &pos, b);
+                    }
+                }
+                continue;
+            }
+
+            // Inside OSC 10/11 body: self.buf[0..5] == "\x1b]10;" or "\x1b]11;"
+            if (self.len >= 6 and self.buf[self.len - 1] == 0x1b) {
+                if (b == '\\') {
+                    self.finishOsc(self.buf[5 .. self.len - 1]);
+                } else {
+                    self.flushBuf(out, &pos);
+                    if ((self.want_fg or self.want_bg) and b == 0x1b) {
+                        self.buf[0] = 0x1b;
+                        self.len = 1;
+                        self.esc_started_ms = now_ms;
+                    } else {
+                        appendByte(out, &pos, b);
+                    }
+                }
+                continue;
+            }
+
+            if (b == 0x07 or b == 0x9C) {
+                self.finishOsc(self.buf[5..self.len]);
+            } else if (b == 0x1b) {
+                if (self.len < self.buf.len) {
+                    self.buf[self.len] = 0x1b;
+                    self.len += 1;
+                } else {
+                    self.flushBuf(out, &pos);
+                    if (self.want_fg or self.want_bg) {
+                        self.buf[0] = 0x1b;
+                        self.len = 1;
+                        self.esc_started_ms = now_ms;
+                    } else {
+                        appendByte(out, &pos, b);
+                    }
+                }
+            } else if (b >= 0x20 and b <= 0x7E and self.len < self.buf.len) {
+                self.buf[self.len] = b;
+                self.len += 1;
+            } else {
+                self.flushBuf(out, &pos);
+                appendByte(out, &pos, b);
+            }
+        }
+        return out[0..pos];
+    }
+
+    fn flushExpired(self: *OscColourFilter, now_ms: i64, out: []u8) []const u8 {
+        if (!self.active()) return out[0..0];
+        var pos: usize = 0;
+        if ((self.want_fg or self.want_bg) and now_ms - self.started_ms > PROBE_TIMEOUT_MS) {
+            self.want_fg = false;
+            self.want_bg = false;
+            self.flushBuf(out, &pos);
+            return out[0..pos];
+        }
+        if (self.len > 0 and now_ms - self.esc_started_ms > ESC_STALL_MS) {
+            self.flushBuf(out, &pos);
+            return out[0..pos];
+        }
+        return out[0..0];
+    }
+
+    fn takePendingUpdate(self: *OscColourFilter) ?protocol.TermColours {
+        if (!self.dirty) return null;
+        self.dirty = false;
+        return .{ .fg = self.fg, .bg = self.bg };
+    }
+};
+
 /// Concatenate `buffered` (bytes already read while awaiting a cell-size reply)
 /// and `incoming` (the rest of the current stdin read) into `scratch`, returning
 /// the slice that should be forwarded to the pane as keystrokes. The scratch must
@@ -689,6 +932,15 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
     // write(2).
     setNonBlocking(stdout_fd);
 
+    // Probe the outer terminal's default foreground/background colours via
+    // OSC 10/11 (same query tmux sends on attach, bug #580). Sent after
+    // tcflush/enterAltScreen so the reply isn't discarded, and filtered out of
+    // stdin so it never leaks to the pane as keystrokes.
+    var osc_filter = OscColourFilter{};
+    out_buf.appendSlice(allocator, "\x1b]10;?\x1b\\\x1b]11;?\x1b\\") catch {};
+    _ = flushStdout(allocator, stdout_fd, &out_buf);
+    osc_filter.start(currentMillis());
+
     // Set when the out_buf cap was hit and a backlog was dropped: the client's
     // terminal is behind the server's diff state. Cleared once a full repaint
     // is requested after the pty drains.
@@ -733,6 +985,19 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
             // pty alive and will resume it, so do NOT exit — just log and keep
             // the session running.
             std.log.warn("client SIGHUP, staying attached", .{});
+        }
+
+        // If the terminal never replies to OSC 10/11 or a bare ESC stalled
+        // inside the probe filter, release buffered bytes promptly (#580).
+        if (osc_filter.active()) {
+            var osc_flush_buf: [128]u8 = undefined;
+            const flushed = osc_filter.flushExpired(currentMillis(), &osc_flush_buf);
+            if (flushed.len > 0) {
+                const sd_pkt = protocol.Packet.make(.stdin_data, flushed);
+                var sd_buf: [256]u8 = undefined;
+                const sd_ser = sd_pkt.serialize(&sd_buf);
+                writeServer(server_fd, sd_ser);
+            }
         }
 
         // If the terminal never replies to CSI 14 t, time out the cell-size
@@ -823,17 +1088,28 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                 const was_dead = !stdin_alive;
                 stdin_alive = true;
 
+                // Consume any outer-terminal OSC 10/11 replies before cell-size
+                // handling or pane forwarding (bug #580).
+                var osc_scratch: [4096 + 128]u8 = undefined;
+                const after_osc: []const u8 = if (osc_filter.active()) blk: {
+                    const out = osc_filter.filter(stdin_buf[0..len], &osc_scratch, currentMillis());
+                    if (osc_filter.takePendingUpdate()) |colours| {
+                        sendTermColours(server_fd, colours);
+                    }
+                    break :blk out;
+                } else stdin_buf[0..len];
+
                 // Scratch buffer for forwarding bytes that arrived while a
                 // cell-size reply was awaited. Sized for the worst case: a full
-                // 4096-byte read plus the 32-byte response buffer (bug #299).
-                var fwd_scratch: [4096 + 64]u8 = undefined;
+                // 4096-byte read + 128-byte OSC flush + 32-byte cell-size buffer (bug #299).
+                var fwd_scratch: [4096 + 128 + 64]u8 = undefined;
                 // While a cell-size query is outstanding, consume the terminal's
                 // reply (which can arrive late over mosh) instead of leaking it
                 // to the pane as a keystroke.
-                var forward: []const u8 = stdin_buf[0..len];
-                if (awaiting_cell_size) {
-                    const copy = @min(len, cell_resp_buf.len - cell_resp_len);
-                    @memcpy(cell_resp_buf[cell_resp_len..][0..copy], stdin_buf[0..copy]);
+                var forward: []const u8 = after_osc;
+                if (awaiting_cell_size and after_osc.len > 0) {
+                    const copy = @min(after_osc.len, cell_resp_buf.len - cell_resp_len);
+                    @memcpy(cell_resp_buf[cell_resp_len..][0..copy], after_osc[0..copy]);
                     cell_resp_len += copy;
                     // A complete reply? `rl` is its length; bytes after it (and
                     // the rest of this read) must still be forwarded.
@@ -854,22 +1130,22 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                         // fixed buffer would truncate input or panic on an OOB
                         // slice in safe builds (bug #299).
                         const trailing = cell_resp_buf[rl.?..cell_resp_len];
-                        forward = assembleCellSizeForward(trailing, stdin_buf[copy..len], &fwd_scratch);
+                        forward = assembleCellSizeForward(trailing, after_osc[copy..], &fwd_scratch);
                         cell_resp_len = 0;
                     } else if (is_not_reply) {
                         awaiting_cell_size = false;
                         const buffered = cell_resp_buf[0..cell_resp_len];
-                        forward = assembleCellSizeForward(buffered, stdin_buf[copy..len], &fwd_scratch);
+                        forward = assembleCellSizeForward(buffered, after_osc[copy..], &fwd_scratch);
                         cell_resp_len = 0;
                     } else {
                         // Partial reply — keep buffering; don't forward yet.
-                        forward = stdin_buf[0..0];
+                        forward = after_osc[0..0];
                     }
                 }
 
                 if (forward.len > 0) {
                     const sd_pkt = protocol.Packet.make(.stdin_data, forward);
-                    var sd_buf: [4096 + 64 + 5]u8 = undefined;
+                    var sd_buf: [4096 + 128 + 64 + 5]u8 = undefined;
                     const sd_ser = sd_pkt.serialize(&sd_buf);
                     writeServer(server_fd, sd_ser);
                 }
@@ -1335,5 +1611,76 @@ test "waitForInitialSession stops loop on invalid command, empty disconnect, or 
         try waitForInitialSession(&server, 5);
         try testing.expectEqual(@as(usize, 0), server.sessions.items.len);
         try testing.expect(!server.loop.running);
+    }
+}
+
+test "parseOscColourValue parses rgb, rgba, and hex formats — bug #580" {
+    try testing.expectEqualDeep([3]u8{ 0x1e, 0x1e, 0x2e }, parseOscColourValue("rgb:1e1e/1e1e/2e2e").?);
+    try testing.expectEqualDeep([3]u8{ 0x00, 0x00, 0x00 }, parseOscColourValue("rgb:0/0/0").?);
+    try testing.expectEqualDeep([3]u8{ 0xff, 0x88, 0x00 }, parseOscColourValue("RGB:f/8/0").?);
+    try testing.expectEqualDeep([3]u8{ 0x28, 0x2a, 0x36 }, parseOscColourValue("rgb:28/2a/36").?);
+    try testing.expectEqualDeep([3]u8{ 0xff, 0x00, 0x80 }, parseOscColourValue("rgb:fff/000/800").?);
+    try testing.expectEqualDeep([3]u8{ 0x28, 0x2a, 0x36 }, parseOscColourValue("rgba:2828/2a2a/3636/ffff").?);
+    try testing.expectEqualDeep([3]u8{ 0xfd, 0xf6, 0xe3 }, parseOscColourValue("#fdf6e3").?);
+    try testing.expectEqualDeep([3]u8{ 0xff, 0xff, 0xff }, parseOscColourValue("#fff").?);
+    try testing.expectEqualDeep([3]u8{ 0x00, 0xff, 0x88 }, parseOscColourValue("#0000ffff8888").?);
+
+    try testing.expect(parseOscColourValue("") == null);
+    try testing.expect(parseOscColourValue("rgb:12/34") == null);
+    try testing.expect(parseOscColourValue("rgb:12/34/56/78") == null);
+    try testing.expect(parseOscColourValue("rgb:zzzz/0000/0000") == null);
+    try testing.expect(parseOscColourValue("rgba:12/34/56") == null);
+    try testing.expect(parseOscColourValue("#12345") == null);
+    try testing.expect(parseOscColourValue("black") == null);
+}
+
+test "OscColourFilter consumes split and interleaved OSC 10/11 replies without corrupting input — bug #580" {
+    var out: [512]u8 = undefined;
+
+    // 1) Interleaved user keys + ST-terminated OSC 10 + BEL-terminated OSC 11
+    {
+        var f = OscColourFilter{};
+        f.start(1000);
+        const fwd = f.filter("a\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\b\x1b]11;rgb:1e1e/1e1e/2e2e\x07c", &out, 1005);
+        try testing.expectEqualStrings("abc", fwd);
+        try testing.expect(!f.active());
+        const upd = f.takePendingUpdate().?;
+        try testing.expectEqualDeep([3]u8{ 0xe5, 0xe5, 0xe5 }, upd.fg.?);
+        try testing.expectEqualDeep([3]u8{ 0x1e, 0x1e, 0x2e }, upd.bg.?);
+        try testing.expect(f.takePendingUpdate() == null);
+    }
+
+    // 2) Reply split across multiple reads
+    {
+        var f = OscColourFilter{};
+        f.start(1000);
+        try testing.expectEqualStrings("", f.filter("\x1b]11;rgb:ff", &out, 1001));
+        try testing.expectEqualStrings("", f.filter("ff/0000/aa", &out, 1002));
+        try testing.expectEqualStrings("Z", f.filter("aa\x1b\\Z", &out, 1003));
+        const upd = f.takePendingUpdate().?;
+        try testing.expect(upd.fg == null);
+        try testing.expectEqualDeep([3]u8{ 0xff, 0x00, 0xaa }, upd.bg.?);
+    }
+
+    // 3) CSI arrow keys, CSI 14t cell-size reply, and double-ESC + OSC 11
+    {
+        var f = OscColourFilter{};
+        f.start(1000);
+        try testing.expectEqualStrings("\x1b[A\x1b[4;480;640t", f.filter("\x1b[A\x1b[4;480;640t", &out, 1001));
+        try testing.expectEqualStrings("\x1b", f.filter("\x1b\x1b]11;rgb:0000/0000/0000\x07", &out, 1002));
+        const upd = f.takePendingUpdate().?;
+        try testing.expectEqualDeep([3]u8{ 0x00, 0x00, 0x00 }, upd.bg.?);
+    }
+
+    // 4) Bare ESC stalls and flushes after ESC_STALL_MS, and probe expires after PROBE_TIMEOUT_MS
+    {
+        var f = OscColourFilter{};
+        f.start(1000);
+        try testing.expectEqualStrings("", f.filter("\x1b", &out, 1010));
+        try testing.expectEqualStrings("", f.flushExpired(1050, &out));
+        try testing.expectEqualStrings("\x1b", f.flushExpired(1065, &out));
+        try testing.expect(f.active()); // still awaiting probe until PROBE_TIMEOUT_MS
+        try testing.expectEqualStrings("", f.flushExpired(1501, &out));
+        try testing.expect(!f.active());
     }
 }

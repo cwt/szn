@@ -7,10 +7,10 @@ sources:
   - docs/
 verified: machine-confirmed
 tags: [log, changelog, okf]
-timestamp: 2026-12-03T08:12:00Z
+timestamp: 2026-12-09T10:30:00Z
 generated:
   by: antigravity/gemini
-  at: "2026-12-03T08:12:00Z"
+  at: "2026-12-09T10:30:00Z"
 ---
 
 # Documentation Bundle Log
@@ -19,6 +19,7 @@ This file tracks all modifications, extensions, and updates to the `szn` documen
 
 | Timestamp | Document | Action | Description |
 |---|---|---|---|
+| 2026-12-09T10:30:00Z | [580.md](development/bugs/580.md), [bugs/index.md](development/bugs/index.md), [ipc-protocol.md](ipc-protocol.md), [input.zig](https://github.com/cwt/szn/blob/main/src/input.zig), [main.zig](https://github.com/cwt/szn/blob/main/src/main.zig), [server.zig](https://github.com/cwt/szn/blob/main/src/server/server.zig), [protocol.zig](https://github.com/cwt/szn/blob/main/src/server/protocol.zig) | Created / Resolved | Filed and resolved #580: added OSC 10/11 foreground/background colour query and reply support (client attach-time OSC 10/11 probe + streaming `OscColourFilter`, `term_colours` `0x0B` IPC packet, per-`DisplayClient` colour storage, and `InputParser.dispatchOsc` 16-bit X11 RGB replies matching BEL/ST terminators) with 5 new unit tests (`1,145/1,145` passing on both Zig 0.16.0 and 0.17.1, plus Linux `x86_64`/`aarch64`/`riscv64` cross-builds). Updated `bugs/index.md` (**578 entries — 553 resolved / 25 false_positive / 0 open**) and documented `0x0B` in `ipc-protocol.md`. |
 | 2026-12-03T08:12:00Z | [v0.13.1.md](releases/v0.13.1.md), [releases/index.md](releases/index.md) | Created / Updated | Created release notes for v0.13.1 (raw Linux `TCGETS`/`TCSETS` termios ioctls fixing 16B glibc stack overflow on `riscv64` Release builds, `std.mem.zeroes` speed-field init, `TCSA` validation, 3 `compat.zig` unit tests, and `.copr/Makefile` tarball hygiene) and linked it from the releases index. |
 | 2026-12-03T08:12:00Z | [README.md](https://github.com/cwt/szn/blob/main/README.md), [AGENTS.md](https://github.com/cwt/szn/blob/main/AGENTS.md), [build-run.md](build-run.md), [architecture.md](architecture.md), [progress.md](development/progress.md), [build.zig.zon](https://github.com/cwt/szn/blob/main/build.zig.zon), [szn.spec](https://github.com/cwt/szn/blob/main/szn.spec), [.copr/Makefile](https://github.com/cwt/szn/blob/main/.copr/Makefile) | Updated | Bumped version to 0.13.1; refreshed test count (`1,140`) and stripped Linux binary size (`1,079,104` bytes on Zig 0.17.1); replaced outdated `std.posix` termios guidance with `compat.tcgetattr`/`tcsetattr` raw Linux ioctl shim across docs and `AGENTS.md`; synced `.copr/Makefile` exclusions with `.gitignore`. |
 | 2026-11-27T03:07:00Z | [v0.13.0.md](releases/v0.13.0.md), [releases/index.md](releases/index.md) | Created / Updated | Created release notes for v0.13.0 (OSC 8 hyperlinks with per-screen storage, merged-screen re-emission, and click-to-open via `xdg-open`; Zig 0.17 `std.posix` termios fix; 12-bug audit sweep `#568`–`#579`; and Copr SRPM tarball exclusions) and linked it from the releases index. |

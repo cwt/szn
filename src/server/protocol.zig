@@ -18,6 +18,7 @@ pub const MessageType = enum(u8) {
     stdin_data = 0x08,
     cell_size = 0x09, // Payload: u32 cell_height_px, u32 cell_width_px (little-endian)
     redraw = 0x0A, // Client → server: reset this client's diff state; full repaint next render
+    term_colours = 0x0B, // Client → server: outer terminal OSC 10/11 fg/bg RGB (8-byte payload)
 
     ready = 0x80,
     output = 0x81,
@@ -39,6 +40,7 @@ pub const MessageType = enum(u8) {
             0x08 => .stdin_data,
             0x09 => .cell_size,
             0x0A => .redraw,
+            0x0B => .term_colours,
             0x80 => .ready,
             0x81 => .output,
             0x82 => .exit,
@@ -117,6 +119,50 @@ pub const Packet = struct {
     }
 };
 
+pub const TermColours = struct {
+    pub const FLAG_FG: u8 = 0x01;
+    pub const FLAG_BG: u8 = 0x02;
+    pub const PAYLOAD_LEN: usize = 8;
+
+    fg: ?[3]u8 = null,
+    bg: ?[3]u8 = null,
+
+    pub fn encode(self: TermColours, buf: *[PAYLOAD_LEN]u8) void {
+        var flags: u8 = 0;
+        if (self.fg) |fg| {
+            flags |= FLAG_FG;
+            buf[1] = fg[0];
+            buf[2] = fg[1];
+            buf[3] = fg[2];
+        } else {
+            buf[1] = 0;
+            buf[2] = 0;
+            buf[3] = 0;
+        }
+        if (self.bg) |bg| {
+            flags |= FLAG_BG;
+            buf[4] = bg[0];
+            buf[5] = bg[1];
+            buf[6] = bg[2];
+        } else {
+            buf[4] = 0;
+            buf[5] = 0;
+            buf[6] = 0;
+        }
+        buf[0] = flags;
+        buf[7] = 0;
+    }
+
+    pub fn decode(data: []const u8) Error!TermColours {
+        if (data.len < PAYLOAD_LEN) return error.InvalidData;
+        const flags = data[0];
+        return .{
+            .fg = if ((flags & FLAG_FG) != 0) .{ data[1], data[2], data[3] } else null,
+            .bg = if ((flags & FLAG_BG) != 0) .{ data[4], data[5], data[6] } else null,
+        };
+    }
+};
+
 /// Validate a wire-declared packet length before waiting for its body.
 /// Shared by the client's stream parser so a corrupted/hostile length can
 /// never pin the client buffering forever (bug #375).
@@ -180,7 +226,32 @@ test "message type fromByte rejects invalid values" {
     try testing.expectEqual(MessageType.output, MessageType.fromByte(0x81).?);
     try testing.expectEqual(MessageType.cell_size, MessageType.fromByte(0x09).?);
     try testing.expectEqual(MessageType.redraw, MessageType.fromByte(0x0A).?);
+    try testing.expectEqual(MessageType.term_colours, MessageType.fromByte(0x0B).?);
     try testing.expectEqual(MessageType.client_log, MessageType.fromByte(0x85).?);
+}
+
+test "TermColours encode/decode round trip — bug #580" {
+    var buf: [TermColours.PAYLOAD_LEN]u8 = undefined;
+
+    const both = TermColours{ .fg = .{ 0xe5, 0xe5, 0xe5 }, .bg = .{ 0x1e, 0x1e, 0x2e } };
+    both.encode(&buf);
+    const decoded_both = try TermColours.decode(&buf);
+    try testing.expectEqualDeep(both.fg, decoded_both.fg);
+    try testing.expectEqualDeep(both.bg, decoded_both.bg);
+
+    const bg_only = TermColours{ .bg = .{ 0x00, 0x00, 0x00 } };
+    bg_only.encode(&buf);
+    const decoded_bg = try TermColours.decode(&buf);
+    try testing.expect(decoded_bg.fg == null);
+    try testing.expectEqualDeep([3]u8{ 0x00, 0x00, 0x00 }, decoded_bg.bg.?);
+
+    const fg_only = TermColours{ .fg = .{ 0xff, 0xff, 0xff } };
+    fg_only.encode(&buf);
+    const decoded_fg = try TermColours.decode(&buf);
+    try testing.expectEqualDeep([3]u8{ 0xff, 0xff, 0xff }, decoded_fg.fg.?);
+    try testing.expect(decoded_fg.bg == null);
+
+    try testing.expectError(error.InvalidData, TermColours.decode(buf[0..7]));
 }
 
 test "message type request detection" {

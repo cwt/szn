@@ -42,6 +42,7 @@ const Key = key_mod.Key;
 const pty_mod = @import("pty.zig");
 const cfg = @import("../cfg.zig");
 const options = @import("../options.zig");
+const input_mod = @import("../input.zig");
 const Colour = @import("../colour.zig").Colour;
 const buffer_mod = @import("../buffer.zig");
 const format_mod = @import("../format.zig");
@@ -117,6 +118,10 @@ pub const DisplayClient = struct {
     status_line_width: u32 = 0,
     status_line_copy_mode: bool = false,
     status_line_time: i64 = 0,
+    /// Outer terminal foreground/background colours reported by the client via
+    /// OSC 10/11 probe on attach (bug #580).
+    fg: ?[3]u8 = null,
+    bg: ?[3]u8 = null,
 
     pub fn deinit(self: *DisplayClient, allocator: std.mem.Allocator) void {
         self.last_cells.deinit(allocator);
@@ -2825,12 +2830,31 @@ pub const Server = struct {
         self.buffers.pushOwned(name, decoded) catch return;
     }
 
+    pub fn paneOscColourCallback(ctx: ?*anyopaque, kind: input_mod.InputParser.OscColourKind) ?[3]u8 {
+        const self: *Server = @ptrCast(@alignCast(ctx orelse return null));
+        // Prefer the most recently attached display client that reported the
+        // requested colour (matches tmux's window_get_bg_client, bug #580).
+        var i = self.display_clients.items.len;
+        while (i > 0) {
+            i -= 1;
+            const dc = self.display_clients.items[i];
+            const colour = switch (kind) {
+                .fg => dc.fg,
+                .bg => dc.bg,
+            };
+            if (colour) |rgb| return rgb;
+        }
+        return null;
+    }
+
     pub fn watchPanePty(self: *Server, pane: *Pane) ServerError!void {
         const pty = if (pane.pty) |*p| p else return;
         io.setNonBlocking(pty.master);
         const parser = pane.getParser();
         parser.clipboard_cb = paneClipboardCallback;
         parser.clipboard_ctx = self;
+        parser.osc_colour_cb = paneOscColourCallback;
+        parser.osc_colour_ctx = self;
         try self.loop.addFd(self.allocator, pty.master, @as(i16, @intCast(std.posix.POLL.IN)), @ptrCast(pane));
         // bug #479: arm POLLOUT at queue time (Pty.writeInput hook) and track
         // this pane for sixel-wait handling without a per-tick tree walk.
@@ -3115,6 +3139,17 @@ pub const Server = struct {
                         }
                     }
                     self.dirty = true;
+                },
+                .term_colours => {
+                    if (protocol.TermColours.decode(data)) |tc| {
+                        for (self.display_clients.items) |dc| {
+                            if (dc.fd == fd) {
+                                if (tc.fg) |fg| dc.fg = fg;
+                                if (tc.bg) |bg| dc.bg = bg;
+                                break;
+                            }
+                        }
+                    } else |_| {}
                 },
                 else => {
                     std.log.warn("server ignored unhandled message type: {any}", .{msg_type});
@@ -7478,4 +7513,51 @@ test "client-log-file reassignment keeps the old path on OOM — bug #579" {
 
     try testing.expectError(error.OutOfMemory, server.applyDirectives(&parsed));
     try testing.expectEqualStrings("/tmp/first.log", server.client_log_file);
+}
+
+test "term_colours packet updates DisplayClient and answers pane OSC 10/11 — bug #580" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    // No display clients -> unknown colours
+    try testing.expect(Server.paneOscColourCallback(&server, .fg) == null);
+    try testing.expect(Server.paneOscColourCallback(&server, .bg) == null);
+
+    var fds1: [2]c_int = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.socketpair(std.posix.AF.LOCAL, std.posix.SOCK.STREAM, 0, &fds1));
+    defer _ = c.close(fds1[1]);
+    // Server owns fds1[0] via client_fds and reader1 via client_readers.
+    const reader1 = try testing.allocator.create(MessageReader);
+    reader1.* = .{};
+    try server.client_readers.put(fds1[0], reader1);
+    try server.client_fds.append(testing.allocator, fds1[0]);
+    const dc1 = try server.addDisplayClient(.{ .fd = fds1[0] });
+
+    // Send bg-only packet first, then fg-only packet: both must persist on dc1.
+    var payload: [protocol.TermColours.PAYLOAD_LEN]u8 = undefined;
+    var pkt_buf: [32]u8 = undefined;
+
+    (protocol.TermColours{ .bg = .{ 0x10, 0x20, 0x30 } }).encode(&payload);
+    const ser_bg = protocol.Packet.make(.term_colours, &payload).serialize(&pkt_buf);
+    try io.writeAll(fds1[1], ser_bg);
+    try server.handleClient(fds1[0]);
+
+    try testing.expect(dc1.fg == null);
+    try testing.expectEqualDeep([3]u8{ 0x10, 0x20, 0x30 }, dc1.bg.?);
+    try testing.expect(Server.paneOscColourCallback(&server, .fg) == null);
+    try testing.expectEqualDeep([3]u8{ 0x10, 0x20, 0x30 }, Server.paneOscColourCallback(&server, .bg).?);
+
+    (protocol.TermColours{ .fg = .{ 0xf0, 0xf1, 0xf2 } }).encode(&payload);
+    const ser_fg = protocol.Packet.make(.term_colours, &payload).serialize(&pkt_buf);
+    try io.writeAll(fds1[1], ser_fg);
+    try server.handleClient(fds1[0]);
+
+    try testing.expectEqualDeep([3]u8{ 0xf0, 0xf1, 0xf2 }, Server.paneOscColourCallback(&server, .fg).?);
+    try testing.expectEqualDeep([3]u8{ 0x10, 0x20, 0x30 }, Server.paneOscColourCallback(&server, .bg).?);
+
+    // Second display client with a newer bg overrides; null fg falls back to dc1.
+    const dc2 = try server.addDisplayClient(.{ .fd = -1, .bg = .{ 0xff, 0xff, 0xff } });
+    _ = dc2;
+    try testing.expectEqualDeep([3]u8{ 0xff, 0xff, 0xff }, Server.paneOscColourCallback(&server, .bg).?);
+    try testing.expectEqualDeep([3]u8{ 0xf0, 0xf1, 0xf2 }, Server.paneOscColourCallback(&server, .fg).?);
 }

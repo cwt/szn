@@ -29,11 +29,15 @@ pub const InputParser = struct {
     title_ctx: ?*anyopaque = null,
     clipboard_cb: ?*const fn (ctx: ?*anyopaque, target: []const u8, base64: []const u8) void = null,
     clipboard_ctx: ?*anyopaque = null,
+    osc_colour_cb: ?*const fn (ctx: ?*anyopaque, kind: OscColourKind) ?[3]u8 = null,
+    osc_colour_ctx: ?*anyopaque = null,
     /// Growable buffer for accumulating raw DCS / sixel bytes.
     /// Re-used across calls; reset to len=0 on each new DCS.
     dcs_buf: std.ArrayList(u8) = .empty,
     /// True when the current DCS sequence is a sixel stream (final byte 'q').
     dcs_is_sixel: bool = false,
+
+    pub const OscColourKind = enum { fg, bg };
 
     const State = enum {
         ground,
@@ -65,6 +69,8 @@ pub const InputParser = struct {
             .title_ctx = null,
             .clipboard_cb = null,
             .clipboard_ctx = null,
+            .osc_colour_cb = null,
+            .osc_colour_ctx = null,
             .dcs_buf = .empty,
             .osc_buf = .empty,
         };
@@ -84,6 +90,8 @@ pub const InputParser = struct {
         self.title_ctx = null;
         self.clipboard_cb = null;
         self.clipboard_ctx = null;
+        self.osc_colour_cb = null;
+        self.osc_colour_ctx = null;
         self.dcs_buf.clearRetainingCapacity();
         self.dcs_is_sixel = false;
         self.osc_buf.clearRetainingCapacity();
@@ -360,11 +368,11 @@ pub const InputParser = struct {
     fn advanceOsc(self: *InputParser, byte: u8) Error!void {
         switch (byte) {
             0x07 => {
-                self.dispatchOsc();
+                self.dispatchOsc(true);
                 self.toGround();
             },
             0x9C => {
-                self.dispatchOsc();
+                self.dispatchOsc(false);
                 self.toGround();
             },
             0x1B => {
@@ -386,7 +394,7 @@ pub const InputParser = struct {
     fn advanceOscEsc(self: *InputParser, byte: u8) Error!void {
         if (byte == '\\') {
             // ESC \ = ST — terminate and dispatch the OSC.
-            self.dispatchOsc();
+            self.dispatchOsc(false);
             self.toGround();
             return;
         }
@@ -1001,7 +1009,7 @@ pub const InputParser = struct {
         }
     }
 
-    fn dispatchOsc(self: *InputParser) void {
+    fn dispatchOsc(self: *InputParser, terminated_by_bel: bool) void {
         defer {
             if (self.osc_buf.capacity > 64 * 1024) {
                 self.osc_buf.deinit(self.screen.allocator);
@@ -1026,6 +1034,27 @@ pub const InputParser = struct {
                 if (self.title_cb) |cb| {
                     cb(self.title_ctx, data);
                 }
+            },
+            10, 11 => {
+                // OSC 10 (foreground) / OSC 11 (background) colour query:
+                // reply with 16-bit X11 RGB channels using the matching
+                // terminator (BEL vs ST), or stay silent when unknown (#580).
+                if (!std.mem.eql(u8, data, "?")) return;
+                const pty = self.pty orelse return;
+                const cb = self.osc_colour_cb orelse return;
+                const kind: OscColourKind = if (cmd == 10) .fg else .bg;
+                const rgb = cb(self.osc_colour_ctx, kind) orelse return;
+                const end: []const u8 = if (terminated_by_bel) "\x07" else "\x1b\\";
+                var rep_buf: [64]u8 = undefined;
+                const rep = std.fmt.bufPrint(
+                    &rep_buf,
+                    "\x1b]{d};rgb:{x:0>2}{x:0>2}/{x:0>2}{x:0>2}/{x:0>2}{x:0>2}{s}",
+                    .{ cmd, rgb[0], rgb[0], rgb[1], rgb[1], rgb[2], rgb[2], end },
+                ) catch return;
+                std.log.debug("OSC {d} colour response sent to pane: {s}", .{ cmd, rep });
+                pty.writeInput(rep) catch |err| {
+                    std.log.warn("OSC {d} response writeInput error: {any}", .{ cmd, err });
+                };
             },
             52 => {
                 // Set clipboard: 52;Pc;data
@@ -2952,4 +2981,60 @@ test "ESC k window rename sequence invokes title callback — bug #563" {
     try parser.feed("\x1bk\x1b\\");
     try testing.expect(mock.called);
     try testing.expectEqual(@as(usize, 0), mock.len);
+}
+
+test "OSC 10/11 queries reply with X11 16-bit RGB matching terminator — bug #580" {
+    const MockColours = struct {
+        fg: ?[3]u8 = null,
+        bg: ?[3]u8 = null,
+
+        fn callback(ctx: ?*anyopaque, kind: InputParser.OscColourKind) ?[3]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx orelse return null));
+            return switch (kind) {
+                .fg => self.fg,
+                .bg => self.bg,
+            };
+        }
+    };
+
+    var p = try makePipePty();
+    defer _ = c_sys.close(p.read_fd);
+    defer p.pty.deinit();
+
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    var parser = InputParser.init(&screen);
+    defer parser.deinit();
+    parser.pty = &p.pty;
+
+    var colours = MockColours{ .fg = .{ 0xe5, 0xe5, 0xe5 }, .bg = .{ 0x1e, 0x1e, 0x2e } };
+    parser.osc_colour_cb = MockColours.callback;
+    parser.osc_colour_ctx = &colours;
+
+    var buf: [256]u8 = undefined;
+
+    // BEL-terminated OSC 11 query mirrors BEL terminator
+    try parser.feed("\x1b]11;?\x07");
+    try testing.expectEqualStrings("\x1b]11;rgb:1e1e/1e1e/2e2e\x07", drainFd(p.read_fd, &buf));
+
+    // ST-terminated OSC 10 query mirrors ST terminator
+    try parser.feed("\x1b]10;?\x1b\\");
+    try testing.expectEqualStrings("\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\", drainFd(p.read_fd, &buf));
+
+    // 8-bit ST (0x9C) responds with 7-bit ST
+    try parser.feed("\x1b]11;?\x9c");
+    try testing.expectEqualStrings("\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\", drainFd(p.read_fd, &buf));
+
+    // Pipelined OSC 11 + DA1 (exact probe sequence used by vith)
+    try parser.feed("\x1b]11;?\x07\x1b[c");
+    try testing.expectEqualStrings("\x1b]11;rgb:1e1e/1e1e/2e2e\x07\x1b[?63;4;22c", drainFd(p.read_fd, &buf));
+
+    // Non-query OSC 11 produces no reply
+    try parser.feed("\x1b]11;rgb:0000/0000/0000\x07");
+    try testing.expectEqual(@as(usize, 0), drainFd(p.read_fd, &buf).len);
+
+    // Unknown colour stays silent on OSC 11 while DA1 still replies
+    colours.bg = null;
+    try parser.feed("\x1b]11;?\x07\x1b[c");
+    try testing.expectEqualStrings("\x1b[?63;4;22c", drainFd(p.read_fd, &buf));
 }

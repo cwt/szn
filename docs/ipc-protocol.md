@@ -7,10 +7,13 @@ sources:
   - src/server/protocol.zig
   - src/server/server.zig
   - src/client/client.zig
-verified: human-reviewed
+verified: machine-confirmed
 stale_after: 2027-01-01T00:00:00Z
 tags: [ipc, protocol, networking, packet-format, api-spec]
-timestamp: 2026-08-30T16:20:00Z
+timestamp: 2026-12-09T10:30:00Z
+generated:
+  by: antigravity/gemini
+  at: "2026-12-09T10:30:00Z"
 ---
 
 # Client-Server IPC Protocol
@@ -62,6 +65,7 @@ message types are rejected rather than coerced.
 | `0x08` | `stdin_data` | raw bytes from client stdin (max 4096/packet) | used |
 | `0x09` | `cell_size` | 8 bytes: `u32` LE `cell_height_px`, then `u32` LE `cell_width_px` | used |
 | `0x0A` | `redraw` | empty | used — reset this client's diff state |
+| `0x0B` | `term_colours` | 8 bytes: `flags` (`0x01`=fg, `0x02`=bg), `fg[3]`, `bg[3]`, `0` | used — outer terminal OSC 10/11 colours (`#580`) |
 
 The `0x02`/`0x03`/`0x07` slots (`identify_cwd`, `identify_done`, `shell`) were
 retired and are no longer part of the enum; `fromByte()` returns `null` for
@@ -103,6 +107,10 @@ them.
 - **`redraw`** — the client dropped queued output while its downstream pty was
   applying backpressure (`#298`); resets that client's `last_cells` diff
   baseline so the next render is a full repaint.
+- **`term_colours`** — outer terminal default foreground/background RGB learned
+  from the display client's attach-time OSC 10/11 probe (`#580`). Stored on the
+  client's `DisplayClient` (`fg`/`bg`) so pane `OSC 10;?` / `OSC 11;?` queries
+  receive matching `rgb:rrrr/gggg/bbbb` replies.
 - **`client_log`** — the server forwards the configured client log path, since
   the client never reads the server config. Empty payload means client logging
   is off.
