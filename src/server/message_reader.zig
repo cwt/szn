@@ -13,7 +13,12 @@ pub const ReadError = error{
 };
 
 pub const MessageReader = struct {
-    buf: [protocol.MAX_CLIENT_PACKET_SIZE]u8 = undefined,
+    // MAX_CLIENT_PACKET_SIZE + one server read chunk (4096, server.zig):
+    // a full buffer may hold one complete max-size packet plus the head of
+    // the next arriving in a single read. With only MAX_CLIENT_PACKET_SIZE
+    // the reader returned BufferFull — and the server disconnected the
+    // client — for legitimate back-to-back max-size packets (bug #599).
+    buf: [protocol.MAX_CLIENT_PACKET_SIZE + 4096]u8 = undefined,
     head: usize = 0,
     pos: usize = 0,
 
@@ -54,7 +59,8 @@ pub const MessageReader = struct {
         const slice = self.buf[self.head..self.pos];
         const pkt_len = std.mem.readInt(u32, slice[0..4], .little);
         if (pkt_len < 5) return error.InvalidPacket;
-        if (pkt_len > self.buf.len) return error.PacketTooLarge;
+        // The packet cap is the wire maximum, not the (now larger) buffer.
+        if (pkt_len > protocol.MAX_CLIENT_PACKET_SIZE) return error.PacketTooLarge;
 
         if (avail < pkt_len) return null;
 
@@ -306,6 +312,46 @@ test "message reader rejects client packet exceeding MAX_CLIENT_PACKET_SIZE" {
     try testing.expectError(error.PacketTooLarge, reader.tryParse());
 }
 
+test "back-to-back max-size client packets parse without BufferFull — bug #599" {
+    var reader = MessageReader{};
+
+    // Two legitimate 4293-byte stdin_data packets (4288 payload + header),
+    // fed in 4096-byte server reads exactly as handleClient does.
+    var payload: [4288]u8 = undefined;
+    @memset(&payload, 'A');
+    var ser_a_buf: [4293]u8 = undefined;
+    const pa = Packet.make(.stdin_data, &payload);
+    const ser_a = pa.serialize(&ser_a_buf);
+    var payload_b: [4288]u8 = undefined;
+    @memset(&payload_b, 'B');
+    var ser_b_buf: [4293]u8 = undefined;
+    const pb = Packet.make(.stdin_data, &payload_b);
+    const ser_b = pb.serialize(&ser_b_buf);
+
+    var stream: [4293 * 2]u8 = undefined;
+    @memcpy(stream[0..4293], ser_a);
+    @memcpy(stream[4293..], ser_b);
+
+    var parsed_count: usize = 0;
+    var off: usize = 0;
+    while (off < stream.len) {
+        const chunk = stream[off..@min(off + 4096, stream.len)];
+        try reader.feed(chunk); // must not BufferFull (bug #599)
+        off += chunk.len;
+        while (try reader.tryParse()) |p| {
+            try testing.expectEqual(@as(usize, 4293), p.header.length);
+            if (parsed_count == 0) {
+                try testing.expectEqualSlices(u8, &payload, p.data);
+            } else {
+                try testing.expectEqualSlices(u8, &payload_b, p.data);
+            }
+            parsed_count += 1;
+            reader.consume(p);
+        }
+    }
+    try testing.expectEqual(@as(usize, 2), parsed_count);
+}
+
 test "message reader compacts on feed only when tail space is exhausted" {
     var reader = MessageReader{};
 
@@ -328,21 +374,22 @@ test "message reader compacts on feed only when tail space is exhausted" {
     try testing.expectEqual(@as(usize, 16), reader.len());
     try testing.expectEqual(@as(usize, 7984), reader.head);
 
-    // Feed 400 bytes (> 192 tail bytes remaining): feed compacts unread 16 bytes to 0.
-    for (0..25) |_| {
+    // Feed 300 more packets (4800 bytes > 4288 tail bytes remaining in the
+    // enlarged buffer, bug #599): feed must compact exactly once.
+    for (0..300) |_| {
         try reader.feed(ser);
     }
     try testing.expectEqual(@as(usize, 0), reader.head);
-    try testing.expectEqual(@as(usize, 26 * 16), reader.len());
+    try testing.expectEqual(@as(usize, 301 * 16), reader.len());
 
-    // Drain all 26 packets cleanly.
+    // Drain all 301 packets cleanly.
     var drained: usize = 0;
     while (try reader.tryParse()) |p| {
         try testing.expectEqualStrings("0123456789A", p.data);
         reader.consume(p);
         drained += 1;
     }
-    try testing.expectEqual(@as(usize, 26), drained);
+    try testing.expectEqual(@as(usize, 301), drained);
     try testing.expectEqual(@as(usize, 0), reader.pos);
     try testing.expectEqual(@as(usize, 0), reader.head);
 }
