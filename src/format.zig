@@ -1,6 +1,7 @@
 const std = @import("std");
 const testing = std.testing;
 const colour_mod = @import("colour.zig");
+const compat = @import("compat.zig");
 
 pub const FormatError = error{
     OutOfMemory,
@@ -11,6 +12,23 @@ pub const FormatError = error{
 extern "c" fn time(t: ?*i64) i64;
 extern "c" fn localtime_r(timep: ?*const i64, result: *Tm) ?*Tm;
 extern "c" fn strftime(buf: [*]u8, maxsize: usize, fmt: [*:0]const u8, tm: *const Tm) usize;
+
+// libc POSIX regex for #{s///} substitution (bug #607). regex_t layouts
+// differ per libc (32B Darwin, 64B glibc) and are never inspected here —
+// an oversized opaque buffer suffices. regoff_t is 8 bytes on Darwin and
+// musl (ssize_t/_Addr) but 4 bytes (int) in glibc's traditional regex, so
+// the match struct is OS-selected. Flag values verified identical on
+// Darwin/glibc/musl (compile namespace: EXTENDED=1, ICASE=2; exec
+// namespace: NOTBOL=1).
+const CRegex = struct { buf: [256]u8 align(16) };
+const CRegoff = if (@import("builtin").os.tag == .linux and @import("builtin").abi == .gnu) c_int else isize;
+const CRegmatch = extern struct { rm_so: CRegoff, rm_eo: CRegoff };
+extern "c" fn regcomp(preg: *CRegex, pattern: [*:0]const u8, cflags: c_int) c_int;
+extern "c" fn regexec(preg: *const CRegex, string: [*:0]const u8, nmatch: usize, pmatch: [*]CRegmatch, eflags: c_int) c_int;
+extern "c" fn regfree(preg: *CRegex) void;
+const REG_EXTENDED: c_int = 1;
+const REG_ICASE: c_int = 2;
+const REG_NOTBOL: c_int = 1;
 
 const Tm = extern struct {
     tm_sec: c_int,
@@ -733,23 +751,108 @@ fn expandSubstituteInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), c
 
     if (part_count < 2) return;
 
-    const pattern = content[1..parts[0]];
-    const replacement = content[parts[0] + 1 .. parts[1]];
+    const pattern_raw = content[1..parts[0]];
+    const replacement_raw = content[parts[0] + 1 .. parts[1]];
     const var_name_start = parts[1] + 1;
-    var var_name = if (part_count >= 3) content[var_name_start..parts[2]] else content[var_name_start..];
-    if (var_name.len > 0 and var_name[0] == ':') var_name = var_name[1..];
+    const segment = if (part_count >= 3) content[var_name_start..parts[2]] else content[var_name_start..];
+    // tmux form: s/pat/repl/[flags]:var — flags precede the colon (bug #607).
+    var flags_str: []const u8 = "";
+    var var_name = segment;
+    if (segment.len > 0 and segment[0] == ':') {
+        var_name = segment[1..];
+    } else if (std.mem.indexOfScalar(u8, segment, ':')) |ci| {
+        flags_str = segment[0..ci];
+        var_name = segment[ci + 1 ..];
+    }
 
     const expanded_name = try expandTemp(allocator, var_name, ctx);
     defer allocator.free(expanded_name);
 
     const value_src = if (ctx.get(expanded_name)) |v| v else expanded_name;
-    if (pattern.len == 0) {
+    if (pattern_raw.len == 0) {
         try out.appendSlice(allocator, value_src);
         return;
     }
-    const replaced = try std.mem.replaceOwned(u8, allocator, value_src, pattern, replacement);
-    defer allocator.free(replaced);
-    try out.appendSlice(allocator, replaced);
+    // tmux expands pattern and replacement before substituting (bug #607).
+    const pattern = try expandTemp(allocator, pattern_raw, ctx);
+    defer allocator.free(pattern);
+    const replacement = try expandTemp(allocator, replacement_raw, ctx);
+    defer allocator.free(replacement);
+
+    try regexSub(allocator, out, pattern, replacement, value_src, std.mem.indexOfScalar(u8, flags_str, 'i') != null);
+}
+
+/// POSIX ERE substitution ported from tmux's regsub.c (bug #607): every
+/// non-overlapping match is replaced by `replacement`, where `\digit`
+/// splices that capture group (the digit itself when unmatched) and
+/// backslash-anything else yields the following character. Compile
+/// failure leaves the text unchanged, matching tmux format_sub.
+fn regexSub(allocator: std.mem.Allocator, out: *std.ArrayList(u8), pattern: []const u8, replacement: []const u8, text: []const u8, icase: bool) FormatError!void {
+    if (text.len == 0) return;
+    if (pattern.len == 0) {
+        try out.appendSlice(allocator, text);
+        return;
+    }
+    const pat_z = try compat.dupeZ(allocator, pattern);
+    defer allocator.free(pat_z);
+    const text_z = try compat.dupeZ(allocator, text);
+    defer allocator.free(text_z);
+
+    var re: CRegex = undefined;
+    const cflags: c_int = REG_EXTENDED | (if (icase) REG_ICASE else 0);
+    if (regcomp(&re, pat_z.ptr, cflags) != 0) {
+        try out.appendSlice(allocator, text);
+        return;
+    }
+    defer regfree(&re);
+
+    var m: [10]CRegmatch = undefined;
+    var start: i64 = 0;
+    var last: i64 = 0;
+    const end: i64 = @intCast(text.len);
+    var empty = pattern[0] == '^';
+
+    while (start <= end) {
+        const eflags: c_int = if (start == 0) 0 else REG_NOTBOL;
+        if (regexec(&re, text_z.ptr + @as(usize, @intCast(start)), m.len, &m, eflags) != 0) {
+            try out.appendSlice(allocator, text[@intCast(last)..]);
+            break;
+        }
+        const m_so: i64 = @intCast(m[0].rm_so);
+        const m_eo: i64 = @intCast(m[0].rm_eo);
+        try out.appendSlice(allocator, text[@intCast(last)..@intCast(start + m_so)]);
+        if (empty or start + m_so != last or m_so != m_eo) {
+            try regsubExpand(allocator, out, replacement, text[@intCast(start)..], &m);
+            last = start + m_eo;
+            start += m_eo;
+            empty = false;
+        } else {
+            last = start + m_eo;
+            start += m_eo + 1;
+            empty = true;
+        }
+    }
+}
+
+fn regsubExpand(allocator: std.mem.Allocator, out: *std.ArrayList(u8), with: []const u8, text: []const u8, m: []const CRegmatch) FormatError!void {
+    var i: usize = 0;
+    while (i < with.len) : (i += 1) {
+        const ch = with[i];
+        if (ch == '\\' and i + 1 < with.len) {
+            i += 1;
+            const d = with[i];
+            if (d >= '0' and d <= '9') {
+                const g: usize = d - '0';
+                if (g < m.len and m[g].rm_so >= 0 and m[g].rm_so != m[g].rm_eo) {
+                    try out.appendSlice(allocator, text[@intCast(m[g].rm_so)..@intCast(m[g].rm_eo)]);
+                    continue;
+                }
+            }
+            try out.append(allocator, d);
+        } else {
+            try out.append(allocator, ch);
+        }
+    }
 }
 
 fn expandTruncateInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), content: []const u8, ctx: *const Context) FormatError!void {
@@ -1217,6 +1320,45 @@ test "substitute no match" {
     const result = try expand(testing.allocator, "#{s/x/y/:path}", &ctx);
     defer testing.allocator.free(result);
     try testing.expectEqualStrings("hello", result);
+}
+
+test "substitute uses POSIX regex with backreferences — bug #607" {
+    var ctx = Context.init(testing.allocator);
+    defer ctx.deinit();
+    try ctx.set("path", "aaa bbb");
+
+    // Character-class pattern (literal replaceOwned would no-op).
+    const r1 = try expand(testing.allocator, "#{s/a+/X/:path}", &ctx);
+    defer testing.allocator.free(r1);
+    try testing.expectEqualStrings("X bbb", r1);
+
+    // Capture-group backreference in the replacement.
+    const r2 = try expand(testing.allocator, "#{s/(a+)(b+)/\\2\\1/:path}", &ctx);
+    defer testing.allocator.free(r2);
+    try testing.expectEqualStrings("aaa bbb", r2); // no "ab" adjacency -> unchanged
+
+    try ctx.set("path", "aaabbb");
+    const r3 = try expand(testing.allocator, "#{s/(a+)(b+)/\\2-\\1/:path}", &ctx);
+    defer testing.allocator.free(r3);
+    try testing.expectEqualStrings("bbb-aaa", r3);
+
+    // Case-insensitive via the flags segment.
+    try ctx.set("path", "Hello HELLO");
+    const r4 = try expand(testing.allocator, "#{s/hello/x/i:path}", &ctx);
+    defer testing.allocator.free(r4);
+    try testing.expectEqualStrings("x x", r4);
+
+    // Anchored pattern only matches at the start (REG_NOTBOL past 0).
+    try ctx.set("path", "baaa");
+    const r5 = try expand(testing.allocator, "#{s/^a/X/:path}", &ctx);
+    defer testing.allocator.free(r5);
+    try testing.expectEqualStrings("baaa", r5);
+
+    // Invalid regex leaves the value unchanged (tmux format_sub behaviour).
+    try ctx.set("path", "keepme");
+    const r6 = try expand(testing.allocator, "#{s/[/x/:path}", &ctx);
+    defer testing.allocator.free(r6);
+    try testing.expectEqualStrings("keepme", r6);
 }
 
 test "substitute empty pattern does not panic — bug #397" {
