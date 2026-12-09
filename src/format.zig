@@ -582,17 +582,18 @@ fn expandConditionalInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), 
         return;
     }
 
-    const is_true = try conditionIsTrue(allocator, args.items[0], ctx);
-
-    if (args.items.len == 2) {
-        if (is_true) try expandInto(allocator, out, args.items[1], ctx, false);
-        return;
+    // tmux chained conditionals (bug #606): evaluate (condition, value)
+    // pairs in sequence; a trailing unpaired arg is the fallback, and with
+    // no fallback an all-false chain yields the empty string.
+    var i: usize = 0;
+    while (i + 1 < args.items.len) : (i += 2) {
+        if (try conditionIsTrue(allocator, args.items[i], ctx)) {
+            try expandInto(allocator, out, args.items[i + 1], ctx, false);
+            return;
+        }
     }
-
-    if (is_true) {
-        try expandInto(allocator, out, args.items[1], ctx, false);
-    } else {
-        try expandInto(allocator, out, args.items[2], ctx, false);
+    if (i < args.items.len) {
+        try expandInto(allocator, out, args.items[i], ctx, false);
     }
 }
 
@@ -888,6 +889,42 @@ test "conditional true" {
     const result = try expand(testing.allocator, "#{?active,yes,no}", &ctx);
     defer testing.allocator.free(result);
     try testing.expectEqualStrings("yes", result);
+}
+
+test "conditional chained pairs — bug #606" {
+    var ctx = Context.init(testing.allocator);
+    defer ctx.deinit();
+    try ctx.set("a", "0");
+    try ctx.set("b", "1");
+
+    // a is false, so the second pair (b, B) wins over the fallback.
+    const r1 = try expand(testing.allocator, "#{?#{a},A,#{b},B,none}", &ctx);
+    defer testing.allocator.free(r1);
+    try testing.expectEqualStrings("B", r1);
+
+    // All conditions false: trailing unpaired arg is the fallback.
+    try ctx.set("b", "0");
+    const r2 = try expand(testing.allocator, "#{?#{a},A,#{b},B,none}", &ctx);
+    defer testing.allocator.free(r2);
+    try testing.expectEqualStrings("none", r2);
+
+    // First pair true short-circuits.
+    try ctx.set("a", "1");
+    const r3 = try expand(testing.allocator, "#{?#{a},A,#{b},B,none}", &ctx);
+    defer testing.allocator.free(r3);
+    try testing.expectEqualStrings("A", r3);
+
+    // No fallback and all false: empty.
+    try ctx.set("a", "0");
+    const r4 = try expand(testing.allocator, "#{?#{a},A,#{b},B}", &ctx);
+    defer testing.allocator.free(r4);
+    try testing.expectEqualStrings("", r4);
+
+    // Bare names chain too.
+    try ctx.set("b", "yes");
+    const r5 = try expand(testing.allocator, "#{?a,A,b,B,none}", &ctx);
+    defer testing.allocator.free(r5);
+    try testing.expectEqualStrings("B", r5);
 }
 
 test "conditional bare name resolves variable value — bug #605" {
