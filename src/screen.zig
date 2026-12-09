@@ -655,6 +655,22 @@ pub const Screen = struct {
                 line.dirty = true;
             }
         }
+        // Also blank marker cells retained in scrollback history (bug #593):
+        // ED frees the slot outright (keeping it would let the renderer
+        // re-emit the image over the erased region), so history markers
+        // must not dangle into a freed slot. The refcount reaching zero
+        // during the visible scan above proves no history refs exist, so
+        // the early return there cannot skip live history markers.
+        const hist_len = self.grid.historyLen();
+        var h: usize = 0;
+        while (h < hist_len) : (h += 1) {
+            const hline = self.grid.getHistoryLineMut(h);
+            for (hline.cells.items) |*cell| {
+                if (cell.attr.sixel and (cell.char & 0x1FFFFF) == id_masked) {
+                    cell.* = fill;
+                }
+            }
+        }
     }
 
     pub fn eraseCell(self: *const Screen) Cell {
@@ -2671,6 +2687,34 @@ test "resetHard discards scrollback history with its sixel images — bug #590" 
     try screen.resetHard();
     try testing.expectEqual(@as(usize, 0), screen.grid.historyLen());
     try testing.expectEqual(@as(usize, 0), screen.active_sixel_count);
+}
+
+test "ED2 blanks sixel markers retained in history when freeing the slot — bug #593" {
+    var screen = try Screen.init(testing.allocator, 80, 6);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+
+    screen.cursor.y = 0;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqTEST\x1b\\"), 10, 20);
+    const img_id = screen.sixel_images[0].?.id;
+
+    // Scroll the image's line into history.
+    var i: usize = 0;
+    while (i < 10) : (i += 1) try screen.writeChar('\n');
+    try testing.expect(screen.grid.historyLen() > 0);
+
+    screen.eraseDisplay(2);
+    try testing.expectEqual(@as(usize, 0), screen.active_sixel_count);
+
+    // No dangling marker cells remain anywhere in history.
+    var h: usize = 0;
+    const hist_len = screen.grid.historyLen();
+    while (h < hist_len) : (h += 1) {
+        for (screen.grid.getHistoryLine(h).cells.items) |cell| {
+            try testing.expect(!(cell.attr.sixel and (cell.char & 0x1FFFFF) == (img_id & 0x1FFFFF)));
+        }
+    }
 }
 
 test "saveCursor/restoreCursor round-trips rendition and origin mode — bug #589" {

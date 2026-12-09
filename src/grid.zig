@@ -147,7 +147,8 @@ pub const Grid = struct {
         return &self.history.items[ring_idx];
     }
 
-    fn getHistoryLineMut(self: *Grid, idx: usize) *GridLine {
+    /// Mutable history access for marker cleanup (bug #593).
+    pub fn getHistoryLineMut(self: *Grid, idx: usize) *GridLine {
         const ring_idx = (self.history_start + idx) % self.history.items.len;
         return &self.history.items[ring_idx];
     }
