@@ -1474,8 +1474,9 @@ pub const Screen = struct {
         if (self.grid.height == 0) return;
         const top = if (self.scroll_region) |r| r[0] else 0;
         const bottom = if (self.scroll_region) |r| r[1] else self.grid.height - 1;
-        const y = @max(self.cursor.y, top);
-        if (y > bottom) return;
+        // tmux: IL is a no-op outside the scroll region (bug #591).
+        if (self.cursor.y < top or self.cursor.y > bottom) return;
+        const y = self.cursor.y;
         const count = @min(n, bottom + 1 - y);
         // bug #278: decrement refcounts exactly once for the discarded bottom
         // lines (reused as the new blank lines at `y .. y + count`).
@@ -1489,8 +1490,9 @@ pub const Screen = struct {
         if (self.grid.height == 0) return;
         const top = if (self.scroll_region) |r| r[0] else 0;
         const bottom = if (self.scroll_region) |r| r[1] else self.grid.height - 1;
-        const y = @max(self.cursor.y, top);
-        if (y > bottom) return;
+        // tmux: DL is a no-op outside the scroll region (bug #591).
+        if (self.cursor.y < top or self.cursor.y > bottom) return;
+        const y = self.cursor.y;
         const count = @min(n, bottom + 1 - y);
         // bug #279: surviving lines shift up without releasing refcounts; only
         // the `count` discarded lines rotated to the bottom release refcounts.
@@ -2703,6 +2705,31 @@ test "saveCursor/restoreCursor round-trips rendition and origin mode — bug #58
     try screen.useAltScreen(false);
     try testing.expect(screen.saved_cell != null);
     try testing.expect(screen.saved_cell.?.attr.bold);
+}
+
+test "insertLines/deleteLines above the scroll region are no-ops — bug #591" {
+    var screen = try Screen.init(testing.allocator, 10, 5);
+    defer screen.deinit();
+
+    try screen.writeStr("00000\r\n11111\r\n22222\r\n33333\r\n44444");
+    screen.setScrollRegion(1, 3);
+
+    // Cursor above the region: IL/DL must not touch region content.
+    screen.cursor.y = 0;
+    try screen.insertLines(1);
+    try testing.expectEqual(@as(u21, '1'), screen.grid.getCell(0, 1).char);
+    try screen.deleteLines(1);
+    try testing.expectEqual(@as(u21, '1'), screen.grid.getCell(0, 1).char);
+
+    // Cursor below the region: also a no-op (already worked).
+    screen.cursor.y = 4;
+    try screen.insertLines(1);
+    try testing.expectEqual(@as(u21, '3'), screen.grid.getCell(0, 3).char);
+
+    // Inside the region they still work.
+    screen.cursor.y = 1;
+    try screen.insertLines(1);
+    try testing.expectEqual(@as(u21, 0), screen.grid.getCell(0, 1).char);
 }
 
 test "scrollUp and scrollDown respect scroll region" {
