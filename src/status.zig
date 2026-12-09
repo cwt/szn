@@ -633,14 +633,15 @@ test "buildLine reports exact columns for each window entry — bug #290" {
     }, &ranges);
     defer res.deinit(testing.allocator);
 
-    // Default formats "#I:#W#{?window_flags,...}" render as "0:one1:two".
+    // Default formats "#I:#W#{?window_flags,#{window_flags}, }" with empty
+    // flags take the else branch (a space): "0:one 1:two " (bug #605).
     try testing.expectEqual(@as(usize, 2), ranges.items.len);
     try testing.expectEqual(@as(u32, 0), ranges.items[0].pos);
     try testing.expectEqual(@as(u32, 0), ranges.items[0].start_col);
-    try testing.expectEqual(@as(u32, 5), ranges.items[0].end_col); // "0:one"
+    try testing.expectEqual(@as(u32, 6), ranges.items[0].end_col); // "0:one "
     try testing.expectEqual(@as(u32, 1), ranges.items[1].pos);
-    try testing.expectEqual(@as(u32, 5), ranges.items[1].start_col);
-    try testing.expectEqual(@as(u32, 10), ranges.items[1].end_col); // "1:two"
+    try testing.expectEqual(@as(u32, 6), ranges.items[1].start_col);
+    try testing.expectEqual(@as(u32, 12), ranges.items[1].end_col); // "1:two "
 }
 
 test "buildLine honours left prefix and justify — bug #290" {
@@ -664,7 +665,7 @@ test "buildLine honours left prefix and justify — bug #290" {
     try testing.expectEqual(@as(usize, 1), ranges.items.len);
     try testing.expectEqual(@as(u32, 0), ranges.items[0].pos);
     try testing.expectEqual(@as(u32, 4), ranges.items[0].start_col);
-    try testing.expectEqual(@as(u32, 9), ranges.items[0].end_col); // "0:win"
+    try testing.expectEqual(@as(u32, 10), ranges.items[0].end_col); // "0:win "
 }
 
 test "buildLine truncates centre to available width — bug #290" {
@@ -672,9 +673,9 @@ test "buildLine truncates centre to available width — bug #290" {
         .{ .index = 0, .name = "first", .flags = "", .is_active = false },
         .{ .index = 1, .name = "second", .flags = "", .is_active = false },
     };
-    // Width 8: left+right empty, so centre gets 8 cols. First entry "0:first"
-    // (7 cols) fits; the second entry's first column ("1:second") is cut to
-    // exactly the remaining 1 column.
+    // Width 8: left+right empty, so centre gets 8 cols. First entry
+    // "0:first " (8 cols incl. the flags-else space, bug #605) fills it
+    // exactly; the second entry is cut away entirely (no range recorded).
     var ranges = std.ArrayList(WindowRange).empty;
     defer ranges.deinit(testing.allocator);
     const res = try buildLine(testing.allocator, .{
@@ -688,13 +689,10 @@ test "buildLine truncates centre to available width — bug #290" {
     }, &ranges);
     defer res.deinit(testing.allocator);
 
-    try testing.expectEqual(@as(usize, 2), ranges.items.len);
+    try testing.expectEqual(@as(usize, 1), ranges.items.len);
     try testing.expectEqual(@as(u32, 0), ranges.items[0].pos);
     try testing.expectEqual(@as(u32, 0), ranges.items[0].start_col);
-    try testing.expectEqual(@as(u32, 7), ranges.items[0].end_col);
-    try testing.expectEqual(@as(u32, 1), ranges.items[1].pos);
-    try testing.expectEqual(@as(u32, 7), ranges.items[1].start_col);
-    try testing.expectEqual(@as(u32, 8), ranges.items[1].end_col);
+    try testing.expectEqual(@as(u32, 8), ranges.items[0].end_col);
 }
 
 test "buildLine drops all off-screen trailing window ranges in O(W)" {

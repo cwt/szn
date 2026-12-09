@@ -555,6 +555,18 @@ fn splitArgs(allocator: std.mem.Allocator, content: []const u8, args: *std.Array
     }
 }
 
+/// Evaluate a conditional's condition the way tmux does (bug #605): a bare
+/// variable name is looked up in the context first (`#{?window_active,…}`);
+/// only if absent is it expanded as a template, and an expansion that
+/// changes nothing (a literal, not a variable) counts as false.
+fn conditionIsTrue(allocator: std.mem.Allocator, cond: []const u8, ctx: *const Context) FormatError!bool {
+    if (ctx.get(cond)) |v| return isTruthy(v);
+    const expanded = try expandTemp(allocator, cond, ctx);
+    defer allocator.free(expanded);
+    if (std.mem.eql(u8, expanded, cond)) return false;
+    return isTruthy(expanded);
+}
+
 fn expandConditionalInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), content: []const u8, ctx: *const Context) FormatError!void {
     var args: std.ArrayList([]const u8) = .empty;
     defer freeArgs(allocator, &args);
@@ -563,14 +575,14 @@ fn expandConditionalInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), 
 
     if (args.items.len == 0) return;
 
-    const cond_value = try expandTemp(allocator, args.items[0], ctx);
-    defer allocator.free(cond_value);
-    const is_true = isTruthy(cond_value);
-
     if (args.items.len == 1) {
-        if (is_true) try out.appendSlice(allocator, cond_value);
+        const cond_value = try expandTemp(allocator, args.items[0], ctx);
+        defer allocator.free(cond_value);
+        if (isTruthy(cond_value)) try out.appendSlice(allocator, cond_value);
         return;
     }
+
+    const is_true = try conditionIsTrue(allocator, args.items[0], ctx);
 
     if (args.items.len == 2) {
         if (is_true) try expandInto(allocator, out, args.items[1], ctx, false);
@@ -876,6 +888,33 @@ test "conditional true" {
     const result = try expand(testing.allocator, "#{?active,yes,no}", &ctx);
     defer testing.allocator.free(result);
     try testing.expectEqualStrings("yes", result);
+}
+
+test "conditional bare name resolves variable value — bug #605" {
+    var ctx = Context.init(testing.allocator);
+    defer ctx.deinit();
+    try ctx.set("window_active", "0");
+    try ctx.set("window_flags", "");
+
+    // Bare names must use the variable's value, not their own literal text:
+    // both are falsy here despite being non-empty strings.
+    const r1 = try expand(testing.allocator, "#{?window_active,*,}", &ctx);
+    defer testing.allocator.free(r1);
+    try testing.expectEqualStrings("", r1);
+
+    const r2 = try expand(testing.allocator, "#{?window_flags,#{window_flags}, }", &ctx);
+    defer testing.allocator.free(r2);
+    try testing.expectEqualStrings(" ", r2);
+
+    // Truthy bare name still fires, and an unknown bare name is false.
+    try ctx.set("window_active", "1");
+    const r3 = try expand(testing.allocator, "#{?window_active,*,}", &ctx);
+    defer testing.allocator.free(r3);
+    try testing.expectEqualStrings("*", r3);
+
+    const r4 = try expand(testing.allocator, "#{?no_such_var,yes,no}", &ctx);
+    defer testing.allocator.free(r4);
+    try testing.expectEqualStrings("no", r4);
 }
 
 test "conditional false" {
