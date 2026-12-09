@@ -187,23 +187,27 @@ pub const Layout = struct {
         return new_pane;
     }
 
+    /// Iterative leaf search (bug #615): the old recursive version bailed
+    /// at depth 64 before even checking the leaf, making legitimately deep
+    /// panes unsplittable/unswappable. Explicit-stack traversal matches
+    /// countLeaves and has no depth cap.
     pub fn findLeafParent(self: *Layout, node: *Node, target: *Pane) ?*Node {
-        return self.findLeafParentDepth(node, target, 0);
-    }
+        var stack: std.ArrayList(*Node) = .empty;
+        defer stack.deinit(self.allocator);
+        stack.append(self.allocator, node) catch return null;
 
-    fn findLeafParentDepth(self: *Layout, node: *Node, target: *Pane, depth: usize) ?*Node {
-        if (depth > 64) return null;
-        switch (node.*) {
-            .leaf => |p| {
-                if (p == target) return node;
-                return null;
-            },
-            .split => |s| {
-                if (self.findLeafParentDepth(s.a, target, depth + 1)) |found| return found;
-                if (self.findLeafParentDepth(s.b, target, depth + 1)) |found| return found;
-                return null;
-            },
+        while (stack.pop()) |n| {
+            switch (n.*) {
+                .leaf => |p| {
+                    if (p == target) return n;
+                },
+                .split => |s| {
+                    stack.append(self.allocator, s.a) catch return null;
+                    stack.append(self.allocator, s.b) catch return null;
+                },
+            }
         }
+        return null;
     }
 
     pub fn findSiblingPane(self: *Layout, target: *Pane) ?*Pane {
@@ -442,6 +446,30 @@ fn createTestPane(allocator: std.mem.Allocator, id: u32) window.Error!*Pane {
 fn destroyTestPane(allocator: std.mem.Allocator, pane: *Pane) void {
     pane.deinit();
     allocator.destroy(pane);
+}
+
+test "findLeafParent finds panes deeper than the old depth-64 cap — bug #615" {
+    const allocator = testing.allocator;
+    const first = try createTestPane(allocator, 0);
+    var layout = try Layout.init(allocator, first, 80, 24);
+
+    // Wrap the tree 100 times (left-spine comb, depth 100 > old cap 64).
+    var id: u32 = 1;
+    while (id <= 100) : (id += 1) {
+        const side = try createTestPane(allocator, id);
+        const old_root = layout.root;
+        const new_root = try allocator.create(Node);
+        const split = try allocator.create(Split);
+        const side_node = try allocator.create(Node);
+        side_node.* = Node{ .leaf = side };
+        split.* = Split{ .direction = .vertical, .proportion = 0.5, .a = old_root, .b = side_node };
+        new_root.* = Node{ .split = split };
+        layout.root = new_root;
+    }
+
+    try testing.expectEqual(@as(usize, 101), layout.countLeaves());
+    try testing.expect(layout.findLeafParent(layout.root, first) != null);
+    layout.deinit();
 }
 
 test "create layout with single pane" {
