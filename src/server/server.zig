@@ -3514,14 +3514,17 @@ pub const Server = struct {
         return false;
     }
 
-    /// Force this client's next frame to repaint fully: blank the cell-diff
-    /// baseline and mark every merged line dirty so the row skip (bug #481)
-    /// cannot skip a stale line. Used whenever last_cells is invalidated
-    /// outside renderContent.
+    /// Force this client's next frame to repaint fully: clear the cell-diff
+    /// baseline (zeroing last_sx/last_sy routes through renderContent's
+    /// poison-resize path, bug #586 — filling with Cell.empty() would let
+    /// erased cells compare equal and be skipped forever) and mark every
+    /// merged line dirty so the row skip (bug #481) cannot skip a stale
+    /// line. Used whenever last_cells is invalidated outside renderContent,
+    /// mirroring the .redraw handler.
     fn invalidateClientDiff(dc: *DisplayClient) void {
-        if (dc.last_cells.items.len > 0) {
-            @memset(dc.last_cells.items, Cell.empty());
-        }
+        dc.last_cells.clearRetainingCapacity();
+        dc.last_sx = 0;
+        dc.last_sy = 0;
         if (dc.merged_screen) |*ms| {
             for (ms.grid.lines.items) |*line| line.dirty = true;
         }
@@ -6558,6 +6561,25 @@ test "handleClient .redraw resets display client diff state for a full repaint �
     try testing.expectEqual(@as(u32, 0), dc.last_sx);
     try testing.expectEqual(@as(u32, 0), dc.last_sy);
     try testing.expect(server.dirty);
+}
+
+test "invalidateClientDiff clears the baseline via the poison path — bug #586" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+    const dc = try server.addDisplayClient(.{ .fd = 100, .sx = 80, .sy = 24 });
+
+    // A baseline full of real cells (no empty filler to alias erased cells).
+    var i: usize = 0;
+    while (i < 8) : (i += 1) {
+        try dc.last_cells.append(server.allocator, Cell.withChar('A'));
+    }
+    dc.last_sx = 80;
+    dc.last_sy = 24;
+
+    Server.invalidateClientDiff(dc);
+    try testing.expectEqual(@as(usize, 0), dc.last_cells.items.len);
+    try testing.expectEqual(@as(u32, 0), dc.last_sx);
+    try testing.expectEqual(@as(u32, 0), dc.last_sy);
 }
 
 test "clearBehind resets the flag and the counter — bug #522" {
