@@ -82,10 +82,17 @@ pub const Store = struct {
             try self.allocator.dupe(u8, params)
         else
             try std.fmt.allocPrint(self.allocator, "id={d}", .{id});
+        // Roll back fully on error (bug #623): no leaked dupes, no orphaned
+        // entry unreachable by name.
+        errdefer self.allocator.free(param);
         const owned_uri = try self.allocator.dupe(u8, uri);
+        errdefer self.allocator.free(owned_uri);
         try self.entries.append(self.allocator, .{ .uri = owned_uri, .param = param });
+        errdefer _ = self.entries.pop();
         if (name) |n| {
-            try self.by_param.put(self.allocator, try self.allocator.dupe(u8, n), id);
+            const key = try self.allocator.dupe(u8, n);
+            errdefer self.allocator.free(key);
+            try self.by_param.put(self.allocator, key, id);
         }
         return id;
     }
@@ -155,6 +162,28 @@ test "invalid ids return no URI and emit no sequence" {
     try testing.expect(store.getUri(99) == null);
     var buf: [64]u8 = undefined;
     try testing.expect(store.formatOsc(none, &buf) == null);
+}
+
+test "put rolls back fully on allocation failure — bug #623" {
+    var i: usize = 0;
+    while (i < 16) : (i += 1) {
+        var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = i });
+        var store = Store.init(failing.allocator());
+
+        if (store.put("https://example.com/a", "id=docs")) |id| {
+            // Success: exactly one consistent, reachable entry.
+            try testing.expectEqual(@as(usize, 1), store.entries.items.len);
+            try testing.expectEqualStrings("https://example.com/a", store.getUri(id).?);
+            try testing.expect(store.by_param.contains("docs"));
+        } else |err| {
+            // Failure: no orphaned entry, no leaked dupes (the backing
+            // testing allocator fails the test on any leak at scope exit).
+            try testing.expectEqual(error.OutOfMemory, err);
+            try testing.expectEqual(@as(usize, 0), store.entries.items.len);
+            try testing.expectEqual(@as(usize, 0), store.by_param.count());
+        }
+        store.deinit();
+    }
 }
 
 test "oversized params are ignored — bug #620" {
