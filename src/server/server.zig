@@ -6634,15 +6634,15 @@ test "handleClient .redraw resets display client diff state for a full repaint â
 test "invalidateClientDiff clears the baseline via the poison path â€” bug #586" {
     var server = try Server.init(testing.allocator);
     defer server.deinit();
-    const dc = try server.addDisplayClient(.{ .fd = 100, .sx = 80, .sy = 24 });
+    // Baseline dims MUST match the 1x1 Display below (bug #586 review):
+    // with 80x24 the dimension mismatch alone fires renderContent's poison
+    // branch and the symptom assertion passes even pre-fix.
+    const dc = try server.addDisplayClient(.{ .fd = 100, .sx = 1, .sy = 1 });
 
-    // A baseline full of real cells (no empty filler to alias erased cells).
-    var i: usize = 0;
-    while (i < 8) : (i += 1) {
-        try dc.last_cells.append(server.allocator, Cell.withChar('A'));
-    }
-    dc.last_sx = 80;
-    dc.last_sy = 24;
+    // One real cell: the erased-cell aliasing case.
+    try dc.last_cells.append(server.allocator, Cell.withChar('A'));
+    dc.last_sx = 1;
+    dc.last_sy = 1;
 
     Server.invalidateClientDiff(dc);
     try testing.expectEqual(@as(usize, 0), dc.last_cells.items.len);
@@ -7580,6 +7580,13 @@ test "writeFrameToClient drops oversized frames instead of killing the client â€
     // 5-byte header + MAX_PACKET_SIZE body exceeds the cap: refused before
     // a single byte is written, so the client never sees a bad length.
     try testing.expect(!server.writeFrameToClient(dc, &hdr, body));
+
+    // The drop warning is rate-limited to 1/sec (bug #583 follow-up): a
+    // second drop inside the window must not re-stamp the timestamp.
+    try testing.expect(server.last_oversize_warn_ms != 0);
+    const stamp = server.last_oversize_warn_ms;
+    try testing.expect(!server.writeFrameToClient(dc, &hdr, body));
+    try testing.expectEqual(stamp, server.last_oversize_warn_ms);
 
     var pfds = [_]std.posix.pollfd{.{ .fd = fds[0], .events = std.posix.POLL.IN, .revents = 0 }};
     try testing.expectEqual(@as(usize, 0), try std.posix.poll(&pfds, 0));
