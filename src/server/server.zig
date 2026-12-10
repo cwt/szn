@@ -6647,6 +6647,27 @@ test "invalidateClientDiff clears the baseline via the poison path — bug #586"
     try testing.expectEqual(@as(usize, 0), dc.last_cells.items.len);
     try testing.expectEqual(@as(u32, 0), dc.last_sx);
     try testing.expectEqual(@as(u32, 0), dc.last_sy);
+
+    // Symptom-level check (bug #586 follow-up): with the baseline cleared,
+    // renderContent repaints the erased cell instead of skipping it as
+    // equal-to-baseline. (Pre-fix memset-to-empty made the emit loop skip
+    // the cell and leave the stale glyph on the terminal forever.)
+    var capture_buf: std.ArrayList(u8) = .empty;
+    defer capture_buf.deinit(testing.allocator);
+    var screen = try @import("../screen.zig").Screen.init(testing.allocator, 1, 1);
+    defer screen.deinit();
+    const display = render.Display{
+        .fd = -1,
+        .sx = 1,
+        .sy = 1,
+        .capture = &capture_buf,
+        .capture_allocator = testing.allocator,
+        .last_cells = &dc.last_cells,
+        .last_sx = &dc.last_sx,
+        .last_sy = &dc.last_sy,
+    };
+    try display.renderContent(&screen);
+    try testing.expect(std.mem.indexOf(u8, capture_buf.items, " ") != null);
 }
 
 test "clearBehind resets the flag and the counter — bug #522" {
