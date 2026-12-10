@@ -152,7 +152,7 @@ All core development phases (Phases 0 to 11) are fully implemented and complete.
 - Standard VT100 wrap-pending and Background Color Erase (BCE) support for accurate rendering.
 - Full multi-pane layouts (including mouse drag-to-resize on split borders), interactive copy mode, status bars, and config parsing (`.szn.conf`).
 - **Advanced Text Reflow** — automatically rewraps text on pane resizing, respecting CJK characters, combining marks, and Thai & Lao cluster integrity (including an $O(1)$ syllable backtracking algorithm). See [docs/text_reflow.md](docs/text_reflow.md) for full design details.
-- **1,190 unit and integration tests passing (1,191 total, 1 nested-only skip) on Zig 0.16.0 and 0.17.1.**
+- **1,193 unit and integration tests passing (1,194 total, 1 nested-only skip) on Zig 0.16.0 and 0.17.1.**
 
 > **Running the suite:** `zig build test`. The `detectNested` test skips
 > itself when run inside an szn pane (`SZN` set), so expect one skip there.
@@ -223,7 +223,7 @@ a small shim module at `src/compat.zig`.
 | `std.c.tcgetattr` / `std.posix.tcgetattr` & `tcsetattr` | `compat.tcgetattr` / `compat.tcsetattr` (raw Linux `TCGETS`/`TCSETS` ioctls; avoids 16B glibc `termios` stack overflow under `link_libc`, delegates to `std.posix` elsewhere) |
 
 Both toolchains are verified locally: `zig build test -Doptimize=ReleaseFast`
-reports **1,190/1,191 passing (1 nested-only skip) on 0.16.0 and on 0.17.1** from a clean cache.
+reports **1,193/1,194 passing (1 nested-only skip) on 0.16.0 and on 0.17.1** from a clean cache.
 
 > **Testing note.** Zig 0.17's `std.testing.allocator` is a non-reusing
 > `SafeAllocator`, so a use-after-free in a test that passes silently on 0.16
