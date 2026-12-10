@@ -1057,7 +1057,9 @@ test "writeCell emits a blank for sixel marker cells — bug #618 follow-up" {
     var term = Term.init(Writer.fixed(&buf), 80, 24);
     term.cx = 0;
 
-    var cell = Cell{ .char = 0x1234, .attr = .{ .sixel = true }, .fg = Colour.default_(), .bg = Colour.default_() };
+    // Width-2 marker char: pre-fix cx would advance by 2 (charWidth), so
+    // cx == 1 discriminates the blank-emission path (bug #618 follow-up).
+    var cell = Cell{ .char = 0x20000, .attr = .{ .sixel = true }, .fg = Colour.default_(), .bg = Colour.default_() };
     cell.comb1 = 1;
     cell.comb2 = 2;
     try term.writeCell(cell);
