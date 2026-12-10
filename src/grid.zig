@@ -160,8 +160,9 @@ pub const Grid = struct {
     var EMPTY_HISTORY_LINE_MUT: GridLine = .{};
 
     /// Mutable history access for marker cleanup (bugs #593/#633). Mirrors
-    /// getHistoryLine's empty-ring guard so an out-of-contract caller gets
-    /// a harmless empty line instead of a div-by-zero.
+    /// getHistoryLine's empty-ring guard: marker-cleanup callers get a
+    /// harmless empty line instead of a div-by-zero. The reflow caller is
+    /// safe by its own normalize-first discipline, not by this sentinel.
     pub fn getHistoryLineMut(self: *Grid, idx: usize) *GridLine {
         if (self.history.items.len == 0) return &EMPTY_HISTORY_LINE_MUT;
         const ring_idx = (self.history_start + idx) % self.history.items.len;
@@ -2806,6 +2807,8 @@ test "Grid recovers from corrupt empty history ring without OOB access (bug #444
 
     // Read path must return a blank sentinel line, not index out of bounds.
     try testing.expectEqual(@as(usize, 0), grid.getHistoryLine(0).cells.items.len);
+    // Mutable twin must not divide by zero either (bug #633 follow-up).
+    try testing.expectEqual(@as(usize, 0), grid.getHistoryLineMut(0).cells.items.len);
 
     // scrollDown already guards on items.len == 0 and must leave the grid alive.
     try grid.scrollDown();
