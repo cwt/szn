@@ -1394,6 +1394,11 @@ test "substitute uses POSIX regex with backreferences — bug #607" {
     defer testing.allocator.free(r4c);
     try testing.expectEqualStrings("bbb", r4c);
 
+    // Degenerate empty tail (bug #626 review nit).
+    const r4d = try expand(testing.allocator, "#{s/a/b/}", &ctx);
+    defer testing.allocator.free(r4d);
+    try testing.expectEqualStrings("", r4d);
+
     // Invalid regex leaves the value unchanged (tmux format_sub behaviour).
     try ctx.set("path", "keepme");
     const r6 = try expand(testing.allocator, "#{s/[/x/:path}", &ctx);
