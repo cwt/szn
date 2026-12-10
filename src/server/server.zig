@@ -279,6 +279,11 @@ pub const Server = struct {
     /// of writing them starved client-socket reads, wedging the whole loop.
     last_flow_warn_ms: i64 = 0,
 
+    /// Rate-limits the oversized-frame drop warn (bug #583) to 1/sec: a
+    /// persistently oversized sixel frame is rebuilt and dropped every
+    /// render tick until the content scrolls off.
+    last_oversize_warn_ms: i64 = 0,
+
     /// Rate-limits `.request_cell_size` to at most two per second. The flag is
     /// re-set on every pane read while a sixel is awaiting a measured cell size
     /// (#204); without a cap the server fired 201,442 of them in a frozen
@@ -3429,7 +3434,11 @@ pub const Server = struct {
         // queued path already drops oversize frames via MAX_OUT_BUF; guard
         // the fast path too (bug #583, the render-path half of #475).
         if (hdr.len + body.len > protocol.MAX_PACKET_SIZE) {
-            std.log.warn("dropping oversized output frame: {d} bytes (cap {d})", .{ hdr.len + body.len, protocol.MAX_PACKET_SIZE });
+            const now = currentMillis();
+            if (now - self.last_oversize_warn_ms > 1000) {
+                self.last_oversize_warn_ms = now;
+                std.log.warn("dropping oversized output frame: {d} bytes (cap {d})", .{ hdr.len + body.len, protocol.MAX_PACKET_SIZE });
+            }
             return false;
         }
         if (dc.out_buf.len() > 0) return self.appendClientOutFrame(dc, hdr, body);
