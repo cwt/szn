@@ -1428,22 +1428,22 @@ test "queueServerPacket preserves framing across partial writes — bug #598" {
     queueServerPacket(testing.allocator, &srv_out, fds[1], &pkt_b);
     try testing.expectEqual(@as(usize, 200), srv_out.len());
 
-    // Drain: read whatever is available, then flush the queue, until empty.
+    // Drain until the queue is empty AND a read comes back empty — the
+    // kernel buffer may hold far more junk than one read (Linux accepts
+    // ~233 KiB here; the old loop broke on queue-empty and lost the tail).
     // The byte stream must be exactly junk || A*100 || B*100.
     var collected: std.ArrayList(u8) = .empty;
     defer collected.deinit(testing.allocator);
     var buf: [65536]u8 = undefined;
     var guard: usize = 0;
-    while (guard < 10000) : (guard += 1) {
-        const n = std.c.read(fds[0], &buf, buf.len);
-        if (n > 0) try collected.appendSlice(testing.allocator, buf[0..@intCast(n)]);
+    while (guard < 100000) : (guard += 1) {
         drainServerOut(fds[1], &srv_out);
-        if (srv_out.len() == 0) {
-            // One last read to collect the tail, then done.
-            const m = std.c.read(fds[0], &buf, buf.len);
-            if (m > 0) try collected.appendSlice(testing.allocator, buf[0..@intCast(m)]);
-            break;
+        const n = std.c.read(fds[0], &buf, buf.len);
+        if (n > 0) {
+            try collected.appendSlice(testing.allocator, buf[0..@intCast(n)]);
+            continue;
         }
+        if (srv_out.len() == 0) break;
     }
     try testing.expectEqual(@as(usize, 0), srv_out.len());
     try testing.expectEqual(junk_accepted + 200, collected.items.len);
