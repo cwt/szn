@@ -387,6 +387,12 @@ pub const Screen = struct {
         }
 
         const slot = target_slot.?;
+        // Blank the evicted image's markers first (bug #593 follow-up):
+        // the 4b path evicts even a REFERENCED image, and freeing its slot
+        // without clearing leaves dangling marker IDs in grid+history.
+        if (self.sixel_images[slot]) |*evict_img| {
+            self.clearSixelMarkerCells(evict_img.id);
+        }
         self.clearSixelSlot(slot);
 
         // Saturating narrowing: cursor rows are grid-bound, but a huge grid
@@ -1874,10 +1880,13 @@ pub const Screen = struct {
 
     pub fn clearScreen(self: *Screen) void {
         self.grid.clear();
-        // bug #225: zero refcounts.
-        @memset(&self.sixel_refcounts, 0);
         if (self.active_sixel_count > 0) {
             for (0..self.sixel_images.len) |idx| {
+                // Blank markers (incl. history) before freeing each slot
+                // (bug #593 follow-up); clearSixelSlot zeroes the refcount.
+                if (self.sixel_images[idx]) |*img| {
+                    self.clearSixelMarkerCells(img.id);
+                }
                 self.clearSixelSlot(idx);
             }
         }
@@ -3323,6 +3332,48 @@ test "sixel registry wrapping keeps referenced images — bug #198" {
     try testing.expect(slot64.? != 0);
     try testing.expect(screen.sixel_images[slot64.?] != null);
     try testing.expectEqual(@as(u32, 64), screen.sixel_images[slot64.?].?.id);
+}
+
+test "last-resort eviction blanks the evicted image's markers — bug #593 follow-up" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+
+    // Live image id 0 at row 0 with real marker cells.
+    screen.cursor.y = 0;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqOLD\x1b\\"), 10, 20);
+    try testing.expect(screen.grid.getLine(0).cells.items[0].attr.sixel);
+
+    // Fill every other slot with a referenced dummy (refcount 1, no cells):
+    // the next placement has no empty/unreferenced slot and must take the
+    // 4b last-resort path, evicting the oldest (id 0) even though referenced.
+    var slot: usize = 1;
+    while (slot < 64) : (slot += 1) {
+        screen.setSixelSlot(slot, .{
+            .data = try testing.allocator.dupe(u8, "\x1bPqD\x1b\\"),
+            .col = 0,
+            .row = 0,
+            .px_width = 10,
+            .px_height = 20,
+            .id = @intCast(slot),
+        });
+        screen.sixel_refcounts[slot] = 1;
+    }
+
+    screen.cursor.y = 4;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqNEW\x1b\\"), 10, 20);
+
+    // id 0 evicted from the registry AND its row-0 markers blanked.
+    try testing.expect(screen.findSixelImageSlot(0) == null);
+    var dangling = false;
+    for (screen.grid.lines.items) |line| {
+        for (line.cells.items) |cell| {
+            if (cell.attr.sixel and (cell.char & 0x1FFFFF) == 0) dangling = true;
+        }
+    }
+    try testing.expect(!dangling);
 }
 
 test "sixel refcount tracks cell writes and erases — bug #225" {
