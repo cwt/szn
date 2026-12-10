@@ -514,23 +514,40 @@ pub const Screen = struct {
         self.sixel_refcounts[slot] = 0;
     }
 
+    /// Shift anchors for content moving by `delta_rows` inside `region`
+    /// (bug #624). The predicate is anchor-based, not footprint-based:
+    /// only marker rows at/after the region start move, so an image whose
+    /// TOP marker stays put must not shift even if its footprint crosses
+    /// the boundary. For upward moves, anchors landing in the discarded
+    /// zone [lo, lo+|delta|) clamp to lo (their first surviving marker
+    /// row) instead of going negative or above the region. Null region
+    /// (full-screen scroll) shifts plainly — negative anchors correctly
+    /// hide images that scrolled into history.
     fn shiftSixelAnchors(self: *Screen, delta_rows: i32, region: ?[2]u32) void {
         if (self.active_sixel_count == 0) return;
         const is_alt = self.mode.alt_screen;
-        const cell_h = if (self.cell_px_height > 0) self.cell_px_height else 20;
         for (&self.sixel_images) |*opt_img| {
             if (opt_img.*) |*img| {
                 // Only shift images that belong to the active screen.
                 if (img.alt_screen != is_alt) continue;
 
                 if (region) |r| {
-                    const top_i32 = std.math.cast(i32, r[0]) orelse std.math.maxInt(i32);
-                    const bottom_i32 = std.math.cast(i32, r[1]) orelse std.math.maxInt(i32);
-                    const footprint_rows: i32 = @intCast(if (img.px_height > 0) (img.px_height +| cell_h -| 1) / cell_h else 1);
-                    // Skip images entirely outside [top, bottom]
-                    if (img.anchor_row > bottom_i32 or img.anchor_row + footprint_rows <= top_i32) {
-                        continue;
+                    const lo: i32 = std.math.cast(i32, r[0]) orelse std.math.maxInt(i32);
+                    const hi: i32 = std.math.cast(i32, r[1]) orelse std.math.maxInt(i32);
+                    // Anchors outside [lo, hi] belong to unmoved content on
+                    // either side and never shift (bug #624).
+                    if (img.anchor_row < lo or img.anchor_row > hi) continue;
+                    if (delta_rows > 0) {
+                        img.anchor_row += delta_rows;
+                    } else if (delta_rows < 0) {
+                        const d = -delta_rows;
+                        if (img.anchor_row >= lo +| d) {
+                            img.anchor_row += delta_rows;
+                        } else {
+                            img.anchor_row = lo;
+                        }
                     }
+                    continue;
                 }
 
                 img.anchor_row += delta_rows;
@@ -3075,6 +3092,59 @@ test "shiftSixelAnchors only shifts images on the active screen — bug #219" {
     try testing.expectEqual(@as(i32, 4), screen.sixel_images[0].?.anchor_row);
     // Alt image stayed at row 10 (not shifted because alt_screen=true but is_alt=false)
     try testing.expectEqual(@as(i32, 10), screen.sixel_images[1].?.anchor_row);
+}
+
+test "anchor shifting is anchor-based for multi-row images — bug #624" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+
+    // 3-row image anchored at row 4 (footprint rows 4..6), 1-row at row 5.
+    screen.cursor.y = 4;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqTALL\x1b\\"), 10, 60);
+    screen.cursor.y = 5;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqONE\x1b\\"), 10, 20);
+    try testing.expectEqual(@as(i32, 4), screen.sixel_images[0].?.anchor_row);
+    try testing.expectEqual(@as(i32, 5), screen.sixel_images[1].?.anchor_row);
+
+    // IL at row 5 (+2): the tall image's top marker stays at 4 (unchanged);
+    // the row-5 image moves down with its content.
+    screen.cursor.y = 5;
+    try screen.insertLines(2);
+    try testing.expectEqual(@as(i32, 4), screen.sixel_images[0].?.anchor_row);
+    try testing.expectEqual(@as(i32, 7), screen.sixel_images[1].?.anchor_row);
+
+    // DL at row 0 on an image anchored at 0 (2 rows): anchor clamps to 0
+    // (first surviving marker row), never -1.
+    screen.cursor.y = 0;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqTOP2\x1b\\"), 10, 40);
+    const top_idx: usize = blk: {
+        for (screen.sixel_images, 0..) |opt, idx| {
+            if (opt) |img| if (img.anchor_row == 0) break :blk idx;
+        }
+        unreachable;
+    };
+    try testing.expectEqual(@as(i32, 0), screen.sixel_images[top_idx].?.anchor_row);
+    try screen.deleteLines(1);
+    try testing.expectEqual(@as(i32, 0), screen.sixel_images[top_idx].?.anchor_row);
+
+    // Region SU: 5-row image anchored at region top 5, scrollUp(2) in
+    // [5,15] discards its top 2 lines — anchor clamps to 5, never 3.
+    screen.setScrollRegion(5, 15);
+    screen.cursor.y = 5;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqFIVE\x1b\\"), 10, 100);
+    const five_idx: usize = blk: {
+        for (screen.sixel_images, 0..) |opt, idx| {
+            if (opt) |img| if (img.px_height == 100) break :blk idx;
+        }
+        unreachable;
+    };
+    try screen.scrollUp(2);
+    try testing.expectEqual(@as(i32, 5), screen.sixel_images[five_idx].?.anchor_row);
 }
 
 test "scrollUpInRegion and advanceLine shift sixel image anchor_row — bug #434" {
