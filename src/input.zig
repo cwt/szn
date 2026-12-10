@@ -1192,14 +1192,20 @@ test "ED/EL out-of-range parameters are ignored, not masked — bug #595" {
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
-    try parser.feed("hello");
+    // Grid is 10 wide: screen is exactly "hello worl" (10 cells).
+    try parser.feed("hello worl");
     // 258 & 0xFF == 2 would erase the whole display; 256 & 0xFF == 0 would
-    // erase from the cursor. Both must be no-ops now.
+    // erase from the cursor. Both must be no-ops now (cursor parked at 0
+    // so a masked 0K WOULD erase — the earlier assertion was vacuous).
+    try parser.feed("\x1b[1G"); // column 1 (cursor x = 0)
     try parser.feed("\x1b[258J");
     try testing.expectEqual(@as(u21, 'h'), screen.grid.getCell(0, 0).char);
     try parser.feed("\x1b[256K");
     try testing.expectEqual(@as(u21, 'h'), screen.grid.getCell(0, 0).char);
-    // In-range modes still work.
+    try testing.expectEqual(@as(u21, 'w'), screen.grid.getCell(6, 0).char);
+    // In-range modes still work: 0K erases from cursor, 2J erases all.
+    try parser.feed("\x1b[0K");
+    try testing.expectEqual(@as(u21, 0), screen.grid.getCell(6, 0).char);
     try parser.feed("\x1b[2J");
     try testing.expectEqual(@as(u21, 0), screen.grid.getCell(0, 0).char);
 }
