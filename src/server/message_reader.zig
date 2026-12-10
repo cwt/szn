@@ -315,22 +315,21 @@ test "message reader rejects client packet exceeding MAX_CLIENT_PACKET_SIZE" {
 test "back-to-back max-size client packets parse without BufferFull — bug #599" {
     var reader = MessageReader{};
 
-    // Two legitimate 4293-byte stdin_data packets (4288 payload + header),
-    // fed in 4096-byte server reads exactly as handleClient does.
+    // 30 legitimate 4293-byte stdin_data packets (4288 payload + header),
+    // fed in 4096-byte server reads exactly as handleClient does. The old
+    // 8192-byte buffer only BufferFulls after ~21 packets (the
+    // 4293 mod 4096 drift cycles the partial length into the dead window)
+    // — two packets passed pre- and post-fix and guarded nothing.
+    const n_pkts = 30;
+    var stream_buf: [4293 * n_pkts]u8 = undefined;
     var payload: [4288]u8 = undefined;
-    @memset(&payload, 'A');
-    var ser_a_buf: [4293]u8 = undefined;
-    const pa = Packet.make(.stdin_data, &payload);
-    const ser_a = pa.serialize(&ser_a_buf);
-    var payload_b: [4288]u8 = undefined;
-    @memset(&payload_b, 'B');
-    var ser_b_buf: [4293]u8 = undefined;
-    const pb = Packet.make(.stdin_data, &payload_b);
-    const ser_b = pb.serialize(&ser_b_buf);
-
-    var stream: [4293 * 2]u8 = undefined;
-    @memcpy(stream[0..4293], ser_a);
-    @memcpy(stream[4293..], ser_b);
+    for (0..n_pkts) |k| {
+        @memset(&payload, @intCast('A' + k));
+        const pkt = Packet.make(.stdin_data, &payload);
+        const ser = pkt.serialize(stream_buf[k * 4293 ..]);
+        try testing.expectEqual(@as(usize, 4293), ser.len);
+    }
+    const stream = stream_buf[0..];
 
     var parsed_count: usize = 0;
     var off: usize = 0;
@@ -340,16 +339,13 @@ test "back-to-back max-size client packets parse without BufferFull — bug #599
         off += chunk.len;
         while (try reader.tryParse()) |p| {
             try testing.expectEqual(@as(usize, 4293), p.header.length);
-            if (parsed_count == 0) {
-                try testing.expectEqualSlices(u8, &payload, p.data);
-            } else {
-                try testing.expectEqualSlices(u8, &payload_b, p.data);
-            }
+            const expected: u8 = @intCast('A' + parsed_count);
+            for (p.data) |b| try testing.expectEqual(expected, b);
             parsed_count += 1;
             reader.consume(p);
         }
     }
-    try testing.expectEqual(@as(usize, 2), parsed_count);
+    try testing.expectEqual(@as(usize, n_pkts), parsed_count);
 }
 
 test "message reader compacts on feed only when tail space is exhausted" {
