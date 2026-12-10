@@ -54,7 +54,7 @@ pub fn resolve(buf: []u8) Error![:0]const u8 {
         }
 
         // Fall back like the other branches if the full path does not fit
-        // (bug #602): an 89-98 char HOME fits ".szn" but not the socket path.
+        // (bug #602): a 90-98 char HOME fits ".szn" but not the socket path.
         const path = std.fmt.bufPrintSentinel(buf[0..MAX_PATH], "{s}/.szn/szn.sock", .{home_str}, 0) catch
             return try std.fmt.bufPrintSentinel(buf[0..MAX_PATH], "/tmp/szn-{d}.sock", .{getuid()}, 0);
         return path;
