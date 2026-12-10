@@ -115,33 +115,33 @@ pub fn parseConfig(allocator: std.mem.Allocator, input: []const u8) Error!ParseR
         if (std.mem.startsWith(u8, cmd_line, "set ") or std.mem.startsWith(u8, cmd_line, "set-option ")) {
             const prefix_len = if (std.mem.startsWith(u8, cmd_line, "set-option ")) @as(usize, 11) else @as(usize, 4);
             parseSet(allocator, cmd_line[prefix_len..], &result, false) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "set error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "set error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else if (std.mem.startsWith(u8, cmd_line, "setw ") or std.mem.startsWith(u8, cmd_line, "set-window-option ")) {
             const prefix_len = if (std.mem.startsWith(u8, cmd_line, "set-window-option ")) @as(usize, 18) else @as(usize, 5);
             parseSet(allocator, cmd_line[prefix_len..], &result, true) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "setw error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "setw error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else if (std.mem.startsWith(u8, cmd_line, "bind ")) {
             parseBindKey(allocator, cmd_line[5..], &result) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "bind error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "bind error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else if (std.mem.startsWith(u8, cmd_line, "bind-key ")) {
             parseBindKey(allocator, cmd_line[9..], &result) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "bind-key error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "bind-key error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else if (std.mem.startsWith(u8, cmd_line, "unbind-key ")) {
             parseUnbindKey(allocator, cmd_line[11..], &result) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "unbind-key error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "unbind-key error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else if (std.mem.startsWith(u8, cmd_line, "set-environment ")) {
             parseSetEnv(allocator, cmd_line[15..], &result) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "set-environment error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "set-environment error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else if (std.mem.startsWith(u8, cmd_line, "source-file ")) {
@@ -149,7 +149,7 @@ pub fn parseConfig(allocator: std.mem.Allocator, input: []const u8) Error!ParseR
             try result.directives.append(allocator, Directive{ .source_file = path });
         } else if (std.mem.startsWith(u8, cmd_line, "if-shell ")) {
             parseIfShell(allocator, cmd_line[9..], &result) catch |e| {
-                const msg = try std.fmt.allocPrint(allocator, "if-shell error: {}", .{e});
+                const msg = try std.fmt.allocPrint(allocator, "if-shell error: {}: {s}", .{ e, cmd_line });
                 try result.errors.append(allocator, msg);
             };
         } else {
@@ -743,6 +743,11 @@ test "parseConfig duplicate flags and error handling does not leak allocations â
     var res_bad2 = try parseConfig(allocator, "unbind-key -T bogus x");
     defer res_bad2.deinit(allocator);
     try testing.expectEqual(@as(usize, 1), res_bad2.errors.items.len);
+
+    // Error messages carry the offending directive text (bug #629), so a
+    // user with a large config can find the failing line.
+    try testing.expect(std.mem.indexOf(u8, res_bad.errors.items[0], "bind-key -T copy-mode-vi q copy-mode") != null);
+    try testing.expect(std.mem.indexOf(u8, res_bad2.errors.items[0], "unbind-key -T bogus x") != null);
 
     // Test parseIfShell error handling via parseConfig
     var res3 = try parseConfig(allocator, "if-shell \"test\" bad_unquoted_cmd");

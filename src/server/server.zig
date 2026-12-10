@@ -507,12 +507,12 @@ pub const Server = struct {
         };
         var p = parsed_sub;
         defer p.deinit(self.allocator);
-        for (p.errors.items) |cfg_err| {
-            std.log.warn("if-shell config error: {s}", .{cfg_err});
-        }
         self.applyDirectives(&p) catch |err| {
             std.log.warn("if-shell apply failed: {any}", .{err});
         };
+        for (p.errors.items) |cfg_err| {
+            std.log.warn("if-shell config error: {s}", .{cfg_err});
+        }
     }
 
     fn handleIfShellExit(self: *Server, pid: c.pid_t, status: c_int) bool {
@@ -4403,14 +4403,15 @@ pub const Server = struct {
         var parsed = try cfg_mod.parseConfig(self.allocator, content.items);
         defer parsed.deinit(self.allocator);
 
-        // Surface directive errors (bug #608 follow-up): rejected lines
-        // (bad -T table, unknown directive, ...) were recorded in
-        // parsed.errors but no caller ever read them — silently dropped.
+        try self.applyDirectives(&parsed);
+
+        // Surface directive errors AFTER applying (bug #629): server
+        // logging may only be enabled by a directive in this very file
+        // (server-log-file), so logging before applyDirectives still
+        // dropped every error on a cold default start.
         for (parsed.errors.items) |cfg_err| {
             std.log.warn("config error: {s}", .{cfg_err});
         }
-
-        try self.applyDirectives(&parsed);
     }
 
     pub fn loadDefaultConfig(self: *Server) ServerError!void {
