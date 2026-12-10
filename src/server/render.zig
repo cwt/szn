@@ -276,7 +276,7 @@ pub const Display = struct {
             }
         }
 
-        for (bounds) |pb| {
+        for (bounds, 0..) |pb, pane_idx| {
             if (!full_rebuild and !pb.pane.dirty) continue;
             const pane_has_sixels = pb.pane.screen.active_sixel_count > 0;
             // Precompute per-pane sixel containment once per pane (instead of
@@ -355,6 +355,7 @@ pub const Display = struct {
                                 merged_cell.link,
                                 &pb.pane.screen.hyperlinks,
                                 &merged_screen.hyperlinks,
+                                pane_idx,
                             );
                         }
                         if (copy_w < row_w) {
@@ -381,7 +382,7 @@ pub const Display = struct {
                 for (0..pb.w) |x| {
                     if (pb.x + x >= merged_w) break;
                     var cell = if (cells) |cls| (if (x < cls.items.len) cls.items[x] else Cell.empty()) else Cell.empty();
-                    cell.link = remapLink(cell.link, &pb.pane.screen.hyperlinks, &merged_screen.hyperlinks);
+                    cell.link = remapLink(cell.link, &pb.pane.screen.hyperlinks, &merged_screen.hyperlinks, pane_idx);
                     if (pane_has_sixels and cell.attr.sixel) {
                         const contained_img = if (!any_contained_sixel) false else blk: {
                             const masked_id: u32 = cell.char;
@@ -701,22 +702,36 @@ pub const Display = struct {
     /// are per-screen, so cells copied into the merged grid must carry an ID
     /// from the merged store before the renderer can emit OSC 8 for them.
     ///
-    /// Named ids are namespaced by the source store's address before being
-    /// put into the merged store (bug #584): every pane's first anonymous
-    /// link presents the synthetic `id=1`, and `Store.put` treats a repeated
-    /// name as "update the URI" — without namespacing, pane B's remap would
+    /// Named ids are namespaced by pane index before being put into the
+    /// merged store (bug #584): every pane's first anonymous link presents
+    /// the synthetic `id=1`, and `Store.put` treats a repeated name as
+    /// "update the URI" — without namespacing, pane B's remap would
     /// overwrite pane A's URI in the one merged entry both panes reference.
-    /// Trailing `:params` after the id name are preserved.
-    fn remapLink(id: hyperlink.Id, src: *const hyperlink.Store, dst: *hyperlink.Store) hyperlink.Id {
+    /// The name itself is replaced by a 64-bit FNV-1a hash (bug #584
+    /// follow-up): the emitted id stays short and bounded by MAX_URI_LEN
+    /// even for ~4 KiB pane-local names (which the pane cap admits but the
+    /// merged store would reject), and no heap address leaks into OSC 8.
+    /// Trailing `:params` after the id name are preserved (truncated to fit).
+    fn remapLink(id: hyperlink.Id, src: *const hyperlink.Store, dst: *hyperlink.Store, pane_idx: usize) hyperlink.Id {
         if (id == hyperlink.none) return hyperlink.none;
         const uri = src.getUri(id) orelse return hyperlink.none;
         const params = src.getParam(id) orelse "";
         if (std.mem.startsWith(u8, params, "id=")) {
             const rest = params[3..];
             const name_end = std.mem.indexOfScalar(u8, rest, ':') orelse rest.len;
-            const namespaced = std.fmt.allocPrint(dst.allocator, "id=p{x}-{s}{s}", .{ @intFromPtr(src), rest[0..name_end], rest[name_end..] }) catch return hyperlink.none;
-            defer dst.allocator.free(namespaced);
-            return dst.put(uri, namespaced) catch hyperlink.none;
+            const tail = rest[name_end..];
+            var hash: u64 = 0xcbf29ce484222325;
+            for (rest[0..name_end]) |ch| {
+                hash ^= ch;
+                hash *%= 0x100000001b3;
+            }
+            var prefix_buf: [48]u8 = undefined;
+            const prefix = std.fmt.bufPrint(&prefix_buf, "id=p{d}-{x:0>16}", .{ pane_idx, hash }) catch unreachable;
+            var namespaced: [hyperlink.MAX_URI_LEN]u8 = undefined;
+            const total_len = @min(hyperlink.MAX_URI_LEN, prefix.len + tail.len);
+            @memcpy(namespaced[0..prefix.len], prefix);
+            @memcpy(namespaced[prefix.len..total_len], tail[0 .. total_len - prefix.len]);
+            return dst.put(uri, namespaced[0..total_len]) catch hyperlink.none;
         }
         return dst.put(uri, params) catch hyperlink.none;
     }
@@ -1427,10 +1442,11 @@ test "renderAll remaps pane hyperlinks into the merged screen" {
     };
     try display.renderAll(allocator, &bounds, pane, "sess", &windows, &win, &node, theme, null, false, "", 0, false, false, null, true);
 
-    // The merged store namespaces the id per source pane (bug #584), so the
-    // emitted param is `id=p<src>-merge`, not the pane-local `id=merge`.
-    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "\x1b]8;id=p") != null);
-    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "-merge;https://example.com/merged\x1b\\") != null);
+    // The merged store namespaces the id per pane index with a hash of the
+    // name (bugs #584/#620 follow-up), so the emitted param is
+    // `id=p0-<hash>`, not the pane-local `id=merge`.
+    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "\x1b]8;id=p0-") != null);
+    try testing.expect(std.mem.indexOf(u8, capture_buf.items, ";https://example.com/merged\x1b\\") != null);
 }
 
 test "remapLink namespaces ids per pane so anonymous links cannot collide — bug #584" {
@@ -1448,25 +1464,39 @@ test "remapLink namespaces ids per pane so anonymous links cannot collide — bu
     try testing.expectEqualStrings("id=1", src_a.getParam(a_id).?);
     try testing.expectEqualStrings("id=1", src_b.getParam(b_id).?);
 
-    const ma = Display.remapLink(a_id, &src_a, &dst);
-    const mb = Display.remapLink(b_id, &src_b, &dst);
+    const ma = Display.remapLink(a_id, &src_a, &dst, 0);
+    const mb = Display.remapLink(b_id, &src_b, &dst, 1);
     try testing.expect(ma != hyperlink.none and mb != hyperlink.none);
     try testing.expect(ma != mb);
     try testing.expectEqualStrings("https://example.com/a", dst.getUri(ma).?);
     try testing.expectEqualStrings("https://example.com/b", dst.getUri(mb).?);
+    // No heap address leaks into the emitted id (bug #584 follow-up).
+    try testing.expect(std.mem.startsWith(u8, dst.getParam(ma).?, "id=p0-"));
+    try testing.expect(std.mem.startsWith(u8, dst.getParam(mb).?, "id=p1-"));
 
-    // Remapping A again (next frame) reuses A's merged entry, URIs intact.
-    const ma2 = Display.remapLink(a_id, &src_a, &dst);
+    // Remapping A again (next frame, same pane index) reuses A's entry.
+    const ma2 = Display.remapLink(a_id, &src_a, &dst, 0);
     try testing.expectEqual(ma, ma2);
     try testing.expectEqualStrings("https://example.com/a", dst.getUri(ma).?);
     try testing.expectEqualStrings("https://example.com/b", dst.getUri(mb).?);
 
     // Named ids with trailing params are namespaced too, params preserved.
     const named = try src_a.put("https://example.com/n", "id=docs:foo=bar");
-    const mn = Display.remapLink(named, &src_a, &dst);
-    try testing.expect(std.mem.startsWith(u8, dst.getParam(mn).?, "id=p"));
-    try testing.expect(std.mem.endsWith(u8, dst.getParam(mn).?, "-docs:foo=bar"));
+    const mn = Display.remapLink(named, &src_a, &dst, 0);
+    try testing.expect(std.mem.startsWith(u8, dst.getParam(mn).?, "id=p0-"));
+    try testing.expect(std.mem.endsWith(u8, dst.getParam(mn).?, ":foo=bar"));
     try testing.expectEqualStrings("https://example.com/n", dst.getUri(mn).?);
+
+    // A ~4KiB pane-local name (admitted by the pane cap, bug #620) still
+    // remaps: the hashed namespaced param is bounded by MAX_URI_LEN.
+    var long_params: [hyperlink.MAX_URI_LEN]u8 = undefined;
+    @memcpy(long_params[0..3], "id=");
+    @memset(long_params[3..], 'y');
+    const long_id = try src_b.put("https://example.com/long", &long_params);
+    const ml = Display.remapLink(long_id, &src_b, &dst, 1);
+    try testing.expect(ml != hyperlink.none);
+    try testing.expect(dst.getParam(ml).?.len <= hyperlink.MAX_URI_LEN);
+    try testing.expectEqualStrings("https://example.com/long", dst.getUri(ml).?);
 }
 
 test "renderContent delta SGR emissions emit 39 and 49 default resets" {
