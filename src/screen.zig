@@ -521,14 +521,14 @@ pub const Screen = struct {
     }
 
     /// Shift anchors for content moving by `delta_rows` inside `region`
-    /// (bug #624). The predicate is anchor-based, not footprint-based:
+    /// (bugs #624/#627). The predicate is anchor-based, not footprint-based:
     /// only marker rows at/after the region start move, so an image whose
     /// TOP marker stays put must not shift even if its footprint crosses
-    /// the boundary. For upward moves, anchors landing in the discarded
-    /// zone [lo, lo+|delta|) clamp to lo (their first surviving marker
-    /// row) instead of going negative or above the region. Null region
-    /// (full-screen scroll) shifts plainly — negative anchors correctly
-    /// hide images that scrolled into history.
+    /// the boundary. Discarded zones clamp to the first surviving marker
+    /// row: downward moves clamp anchors in (hi-d, hi] to hi+1, upward
+    /// moves clamp anchors in [lo, lo+d) to lo (or hi+1 when the whole
+    /// region was discarded). Null region (full-screen scroll) shifts
+    /// plainly — negative anchors correctly hide scrolled-off images.
     fn shiftSixelAnchors(self: *Screen, delta_rows: i32, region: ?[2]u32) void {
         if (self.active_sixel_count == 0) return;
         const is_alt = self.mode.alt_screen;
@@ -704,11 +704,23 @@ pub const Screen = struct {
                 }
             }
         }
-        // And alt-screen markers (bug #630): evicting an inactive-screen
-        // image from the shared registry must not leave its alt markers.
+        // And alt-screen markers (bugs #630/#633): evicting an
+        // inactive-screen image from the shared registry must not leave
+        // its alt markers — including alt HISTORY, since useAltScreen
+        // swaps whole Grid structs (history ring included).
         if (self.alt_grid) |*alt| {
             for (alt.lines.items) |*line| {
                 for (line.cells.items) |*cell| {
+                    if (cell.attr.sixel and (cell.char & 0x1FFFFF) == id_masked) {
+                        cell.* = fill;
+                    }
+                }
+            }
+            const alt_hist_len = alt.historyLen();
+            var ah: usize = 0;
+            while (ah < alt_hist_len) : (ah += 1) {
+                const hline = alt.getHistoryLineMut(ah);
+                for (hline.cells.items) |*cell| {
                     if (cell.attr.sixel and (cell.char & 0x1FFFFF) == id_masked) {
                         cell.* = fill;
                     }
@@ -3445,13 +3457,25 @@ test "resize eviction blanks markers; alt markers blank too — bug #630" {
     defer screen.deinit();
     screen.cell_size_known = true;
 
-    // Image at row 20 (referenced markers), then shrink height to 10:
-    // anchor 20 >= 10 evicts it — markers must be blanked, not dangling.
-    screen.cursor.y = 20;
+    // Desynced-anchor construction (bug #630 review): anchor_row beyond
+    // the new height while markers survive in retained rows. A dummy id-0
+    // image first makes the real one's id non-zero (id-0 markers are
+    // invisible to the scan and made the old half vacuous).
+    screen.cursor.y = 0;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqDUM\x1b\\"), 10, 20);
+    screen.decrementLineRefs(screen.grid.getLine(0).cells.items);
+    @memset(screen.grid.getLineMut(0).cells.items, Cell.empty());
+
+    screen.cursor.y = 5;
     screen.cursor.x = 0;
     try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqLOW\x1b\\"), 10, 20);
-    const low_id = screen.sixel_images[0].?.id;
-    try testing.expect(screen.grid.getLine(20).cells.items[0].attr.sixel);
+    const low_slot = screen.findSixelImageSlot(1).?;
+    const low_id = screen.sixel_images[low_slot].?.id;
+    try testing.expectEqual(@as(u32, 1), low_id);
+    try testing.expect(screen.grid.getLine(5).cells.items[0].attr.sixel);
+    // Force the desync the shrink eviction must handle.
+    screen.sixel_images[low_slot].?.anchor_row = 20;
 
     try screen.resize(80, 10);
     try testing.expect(screen.findSixelImageSlot(low_id) == null);
@@ -3484,6 +3508,41 @@ test "resize eviction blanks markers; alt markers blank too — bug #630" {
         for (alt.lines.items) |line| {
             for (line.cells.items) |cell| {
                 if (cell.attr.sixel and (cell.char & 0x1FFFFF) == (main_id & 0x1FFFFF)) dangling = true;
+            }
+        }
+    }
+    try testing.expect(!dangling);
+    try screen.useAltScreen(false);
+
+    // Alt HISTORY: image scrolled into main history, alt entered (whole
+    // Grid swapped, history ring included), desynced shrink eviction must
+    // blank the swapped-out history markers too (bug #633).
+    try screen.resize(80, 24);
+    screen.cursor.y = 0;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqHIST\x1b\\"), 10, 20);
+    const hist_id = blk: {
+        for (screen.sixel_images) |opt| {
+            if (opt) |img| if (img.anchor_row == 0) break :blk img.id;
+        }
+        unreachable;
+    };
+    var li: usize = 0;
+    while (li < 30) : (li += 1) try screen.writeChar('\n');
+    try testing.expect(screen.grid.historyLen() > 0);
+
+    try screen.useAltScreen(true);
+    const hist_slot = screen.findSixelImageSlot(hist_id).?;
+    screen.sixel_images[hist_slot].?.anchor_row = 20; // desync for eviction
+    try screen.resize(80, 10);
+    try testing.expect(screen.findSixelImageSlot(hist_id) == null);
+    dangling = false;
+    if (screen.alt_grid) |*alt| {
+        var ah: usize = 0;
+        const ah_len = alt.historyLen();
+        while (ah < ah_len) : (ah += 1) {
+            for (alt.getHistoryLine(ah).cells.items) |cell| {
+                if (cell.attr.sixel and (cell.char & 0x1FFFFF) == (hist_id & 0x1FFFFF)) dangling = true;
             }
         }
     }
