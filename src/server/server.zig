@@ -512,7 +512,7 @@ pub const Server = struct {
         };
         for (p.errors.items) |cfg_err| {
             std.log.warn("if-shell config error: {s}", .{cfg_err});
-            self.addLogMessage(cfg_err) catch {};
+            self.addLogMessage(cfg_err) catch |err| std.log.warn("config error surfacing failed: {any}", .{err});
         }
     }
 
@@ -7609,21 +7609,41 @@ test "loadConfigFile surfaces directive errors in show-messages — bug #632" {
     var server = try Server.init(testing.allocator);
     defer server.deinit();
 
-    const path = "/tmp/szn-cfg-632-test.conf";
-    defer _ = std.c.unlink(path);
     const io_fns = struct {
         extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
         extern "c" fn fputs(s: [*:0]const u8, stream: *anyopaque) c_int;
         extern "c" fn fclose(stream: *anyopaque) c_int;
     };
-    const f = io_fns.fopen(path, "w") orelse return error.TestUnexpectedResult;
-    _ = io_fns.fputs("bind-key -T copy-mode-vi q copy-mode\n", f);
-    _ = io_fns.fclose(f);
+    const writeCfg = struct {
+        fn call(path: [*:0]const u8, content: [*:0]const u8) !void {
+            const f = io_fns.fopen(path, "w") orelse return error.TestUnexpectedResult;
+            _ = io_fns.fputs(content, f);
+            _ = io_fns.fclose(f);
+        }
+    };
+
+    // Pid-unique path (bug #632 review nit): fixed /tmp names collide
+    // across parallel test processes.
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/szn-cfg-632-{d}.conf", .{std.c.getpid()}, 0);
+    defer _ = std.c.unlink(path.ptr);
+    try writeCfg.call(path.ptr, "bind-key -T copy-mode-vi q copy-mode\n");
 
     try server.loadConfigFile(path);
     var found = false;
     for (server.log_messages.items) |m| {
         if (std.mem.indexOf(u8, m, "copy-mode-vi") != null) found = true;
+    }
+    try testing.expect(found);
+
+    // Apply-failure path (bug #632 review nit): a directory source-file
+    // fails applyDirectives AFTER parsing — the parse errors from the
+    // bad bind line must still surface before the error propagates.
+    try writeCfg.call(path.ptr, "bind-key -T bogus-table q copy-mode\nsource-file /tmp\n");
+    try testing.expectError(error.ReadFailed, server.loadConfigFile(path));
+    found = false;
+    for (server.log_messages.items) |m| {
+        if (std.mem.indexOf(u8, m, "bogus-table") != null) found = true;
     }
     try testing.expect(found);
 }
