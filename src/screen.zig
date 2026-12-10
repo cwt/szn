@@ -541,16 +541,26 @@ pub const Screen = struct {
                     const lo: i32 = std.math.cast(i32, r[0]) orelse std.math.maxInt(i32);
                     const hi: i32 = std.math.cast(i32, r[1]) orelse std.math.maxInt(i32);
                     // Anchors outside [lo, hi] belong to unmoved content on
-                    // either side and never shift (bug #624).
+                    // either side and never shift (bug #624). Inside, the
+                    // discarded zone at the far edge clamps to hi+1 — the
+                    // first surviving marker row below the region — in
+                    // BOTH directions (bug #627): downward moves destroy
+                    // the bottom d lines, upward moves destroy [lo, lo+d).
                     if (img.anchor_row < lo or img.anchor_row > hi) continue;
                     if (delta_rows > 0) {
-                        img.anchor_row += delta_rows;
+                        if (img.anchor_row <= hi -| delta_rows) {
+                            img.anchor_row += delta_rows;
+                        } else {
+                            img.anchor_row = hi +| 1;
+                        }
                     } else if (delta_rows < 0) {
                         const d = -delta_rows;
                         if (img.anchor_row >= lo +| d) {
                             img.anchor_row += delta_rows;
-                        } else {
+                        } else if (lo +| d <= hi) {
                             img.anchor_row = lo;
+                        } else {
+                            img.anchor_row = hi +| 1;
                         }
                     }
                     continue;
@@ -3154,6 +3164,46 @@ test "anchor shifting is anchor-based for multi-row images — bug #624" {
     };
     try screen.scrollUp(2);
     try testing.expectEqual(@as(i32, 5), screen.sixel_images[five_idx].?.anchor_row);
+}
+
+test "anchor discarded-zone clamps in both directions — bug #627" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+    screen.setScrollRegion(5, 15);
+
+    // 3-row image anchored at region bottom (15), rows 15..17.
+    screen.cursor.y = 15;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqEDGE\x1b\\"), 10, 60);
+    const edge_idx: usize = blk: {
+        for (screen.sixel_images, 0..) |opt, idx| {
+            if (opt) |img| if (img.px_height == 60) break :blk idx;
+        }
+        unreachable;
+    };
+    try testing.expectEqual(@as(i32, 15), screen.sixel_images[edge_idx].?.anchor_row);
+
+    // IL count 2 at row 5: row 15's markers are destroyed by the rotation,
+    // rows 16-17 survive unmoved below the region — anchor clamps to 16.
+    screen.cursor.y = 5;
+    try screen.insertLines(2);
+    try testing.expectEqual(@as(i32, 16), screen.sixel_images[edge_idx].?.anchor_row);
+
+    // DL count 11 (== region length) at row 5 on a fresh 3-row image at 15:
+    // whole region blanked, surviving markers are at 16-17 — anchor 16.
+    screen.cursor.y = 15;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqEDGE\x1b\\"), 10, 60);
+    const edge2_idx: usize = blk: {
+        for (screen.sixel_images, 0..) |opt, idx| {
+            if (opt) |img| if (img.anchor_row == 15) break :blk idx;
+        }
+        unreachable;
+    };
+    screen.cursor.y = 5;
+    try screen.deleteLines(11);
+    try testing.expectEqual(@as(i32, 16), screen.sixel_images[edge2_idx].?.anchor_row);
 }
 
 test "scrollUpInRegion and advanceLine shift sixel image anchor_row — bug #434" {
