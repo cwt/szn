@@ -808,6 +808,23 @@ test "rotatePanes failure leaves list and tree untouched — bug #622" {
     try testing.expectEqual(pane2, window.layout.root.split.b.leaf);
 }
 
+test "Window.resize restores dims on resizeNode failure alone — bug #616" {
+    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    defer window.deinit(testing.allocator);
+
+    // Fail resizeNode's first stack allocation only (no session involved):
+    // the errdefer inside Window.resize must roll the committed dims back.
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    window.allocator = failing.allocator();
+    try testing.expectError(error.OutOfMemory, window.resize(100, 30));
+    window.allocator = testing.allocator;
+
+    try testing.expectEqual(@as(u32, 80), window.width);
+    try testing.expectEqual(@as(u32, 24), window.height);
+    try testing.expectEqual(@as(u32, 80), window.layout.width);
+    try testing.expectEqual(@as(u32, 24), window.layout.height);
+}
+
 test "Window.init and addPane cleanup on allocation failure — bug #239" {
     // Failing allocator test for Window.init
     var failing_alloc = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
