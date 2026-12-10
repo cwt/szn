@@ -157,8 +157,13 @@ pub const Grid = struct {
         return &self.history.items[ring_idx];
     }
 
-    /// Mutable history access for marker cleanup (bug #593).
+    var EMPTY_HISTORY_LINE_MUT: GridLine = .{};
+
+    /// Mutable history access for marker cleanup (bugs #593/#633). Mirrors
+    /// getHistoryLine's empty-ring guard so an out-of-contract caller gets
+    /// a harmless empty line instead of a div-by-zero.
     pub fn getHistoryLineMut(self: *Grid, idx: usize) *GridLine {
+        if (self.history.items.len == 0) return &EMPTY_HISTORY_LINE_MUT;
         const ring_idx = (self.history_start + idx) % self.history.items.len;
         return &self.history.items[ring_idx];
     }
