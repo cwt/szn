@@ -77,7 +77,6 @@ pub fn createListener() Error!i32 {
 /// Bind a listener at an explicit path (bug #581): tests must not collide
 /// with a live daemon on the default socket path.
 pub fn createListenerAt(path: [:0]const u8) Error!i32 {
-
     // Probe before unlinking: an existing live endpoint means another server
     // already owns this socket path. Blindly unlinking stole the endpoint and
     // orphaned the first server's clients (bug #378).
