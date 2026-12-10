@@ -112,6 +112,43 @@ test "connectToServerAt retries ECONNREFUSED during daemon startup — bug #600"
     try testing.expectError(error.ConnectionRefused, connectToServerAt(path));
 }
 
+test "connectToServerAt succeeds when the daemon starts listening mid-window — bug #600" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/szn-connect-listen-{d}.sock", .{std.c.getpid()}, 0);
+    _ = std.c.unlink(path.ptr);
+    defer _ = std.c.unlink(path.ptr);
+
+    // Bound but not yet listening — the startup-race state. A worker
+    // listens ~100ms in; the retry loop must bridge the gap and connect.
+    const listen_fd = std.c.socket(c.AF.UNIX, c.SOCK.STREAM, 0);
+    if (listen_fd < 0) return error.Unexpected;
+    defer _ = c.close(listen_fd);
+    var addr = std.mem.zeroes(c.sockaddr.un);
+    addr.family = c.AF.UNIX;
+    if (@hasField(c.sockaddr.un, "len")) {
+        addr.len = @intCast(@offsetOf(c.sockaddr.un, "path") + path.len);
+    }
+    @memcpy(addr.path[0..path.len], path);
+    if (c.bind(listen_fd, @ptrCast(&addr), @sizeOf(c.sockaddr.un)) != 0) return error.Unexpected;
+
+    const Worker = struct {
+        fd: i32,
+        fn run(w: @This()) void {
+            const usleep = struct {
+                extern "c" fn usleep(usec: c_uint) c_int;
+            }.usleep;
+            _ = usleep(100_000); // 100ms — inside the retry window
+            _ = c.listen(w.fd, 128);
+        }
+    };
+    var worker = try std.Thread.spawn(.{}, Worker.run, .{Worker{ .fd = listen_fd }});
+    defer worker.join();
+
+    const conn_fd = try connectToServerAt(path);
+    defer _ = c.close(conn_fd);
+    try testing.expect(conn_fd >= 0);
+}
+
 test "connectToServer fails gracefully when no server running" {
     // Unique nonexistent path (bug #581): the default path may be served
     // by a live daemon, which would make the connect succeed.
