@@ -400,6 +400,15 @@ pub const Term = struct {
         try self.setForeground(cell.fg);
         try self.setBackground(cell.bg);
 
+        // Sixel marker cells carry an image id in char and dx/dy in the
+        // comb fields — emit a blank like the production renderer, never
+        // the raw fields (bug #618 follow-up; Term path is test-only today).
+        if (cell.attr.sixel) {
+            try self.write(" ");
+            if (self.cx >= 0) self.cx += 1;
+            return;
+        }
+
         var buf: [4]u8 = undefined;
         const encoded_len = std.unicode.utf8Encode(cell.char, &buf) catch {
             try self.write("?");
@@ -1041,6 +1050,21 @@ test "setAttributes ignores sixel marker bit and does not emit bare SGR reset or
     // Now setting the same color must still be recognized as already set
     try term.setForeground(Colour.fromRgb(255, 0, 0));
     try testing.expectEqual(@as(usize, 0), term.writer.end);
+}
+
+test "writeCell emits a blank for sixel marker cells — bug #618 follow-up" {
+    var buf: [128]u8 = undefined;
+    var term = Term.init(Writer.fixed(&buf), 80, 24);
+    term.cx = 0;
+
+    var cell = Cell{ .char = 0x1234, .attr = .{ .sixel = true }, .fg = Colour.default_(), .bg = Colour.default_() };
+    cell.comb1 = 1;
+    cell.comb2 = 2;
+    try term.writeCell(cell);
+
+    const out = written(&term.writer);
+    try testing.expect(std.mem.endsWith(u8, out, " "));
+    try testing.expectEqual(@as(i64, 1), term.cx);
 }
 
 test "draw screen draws all lines" {
