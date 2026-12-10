@@ -704,6 +704,17 @@ pub const Screen = struct {
                 }
             }
         }
+        // And alt-screen markers (bug #630): evicting an inactive-screen
+        // image from the shared registry must not leave its alt markers.
+        if (self.alt_grid) |*alt| {
+            for (alt.lines.items) |*line| {
+                for (line.cells.items) |*cell| {
+                    if (cell.attr.sixel and (cell.char & 0x1FFFFF) == id_masked) {
+                        cell.* = fill;
+                    }
+                }
+            }
+        }
     }
 
     pub fn eraseCell(self: *const Screen) Cell {
@@ -791,6 +802,9 @@ pub const Screen = struct {
                     // i64 comparison: narrowing height to i32 would trap past
                     // INT32_MAX (bug #473).
                     if (@as(i64, img.anchor_row) >= @as(i64, height) or self.sixel_refcounts[idx] == 0) {
+                        // Blank markers before freeing (bug #630): the
+                        // anchor-overflow arm can fire with live markers.
+                        self.clearSixelMarkerCells(img.id);
                         self.clearSixelSlot(idx);
                     }
                 }
@@ -3424,6 +3438,57 @@ test "last-resort eviction blanks the evicted image's markers — bug #593 follo
         }
     }
     try testing.expect(!dangling);
+}
+
+test "resize eviction blanks markers; alt markers blank too — bug #630" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    screen.cell_size_known = true;
+
+    // Image at row 20 (referenced markers), then shrink height to 10:
+    // anchor 20 >= 10 evicts it — markers must be blanked, not dangling.
+    screen.cursor.y = 20;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqLOW\x1b\\"), 10, 20);
+    const low_id = screen.sixel_images[0].?.id;
+    try testing.expect(screen.grid.getLine(20).cells.items[0].attr.sixel);
+
+    try screen.resize(80, 10);
+    try testing.expect(screen.findSixelImageSlot(low_id) == null);
+    var dangling = false;
+    for (screen.grid.lines.items) |line| {
+        for (line.cells.items) |cell| {
+            if (cell.attr.sixel and (cell.char & 0x1FFFFF) == (low_id & 0x1FFFFF)) dangling = true;
+        }
+    }
+    try testing.expect(!dangling);
+
+    // Main-screen image evicted WHILE the alt screen is active: its
+    // markers live in alt_grid (the swapped-out main grid) and must be
+    // blanked too (bug #630).
+    try screen.resize(80, 24);
+    screen.cursor.y = 20;
+    screen.cursor.x = 0;
+    try screen.addSixelImage(try testing.allocator.dupe(u8, "\x1bPqALT\x1b\\"), 10, 20);
+    const main_id = blk: {
+        for (screen.sixel_images) |opt| {
+            if (opt) |img| if (img.anchor_row == 20) break :blk img.id;
+        }
+        unreachable;
+    };
+    try screen.useAltScreen(true);
+    try screen.resize(80, 10);
+    try testing.expect(screen.findSixelImageSlot(main_id) == null);
+    dangling = false;
+    if (screen.alt_grid) |*alt| {
+        for (alt.lines.items) |line| {
+            for (line.cells.items) |cell| {
+                if (cell.attr.sixel and (cell.char & 0x1FFFFF) == (main_id & 0x1FFFFF)) dangling = true;
+            }
+        }
+    }
+    try testing.expect(!dangling);
+    try screen.useAltScreen(false);
 }
 
 test "sixel refcount tracks cell writes and erases — bug #225" {
