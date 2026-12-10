@@ -512,6 +512,7 @@ pub const Server = struct {
         };
         for (p.errors.items) |cfg_err| {
             std.log.warn("if-shell config error: {s}", .{cfg_err});
+            self.addLogMessage(cfg_err) catch {};
         }
     }
 
@@ -4403,15 +4404,19 @@ pub const Server = struct {
         var parsed = try cfg_mod.parseConfig(self.allocator, content.items);
         defer parsed.deinit(self.allocator);
 
-        try self.applyDirectives(&parsed);
+        const apply_result = self.applyDirectives(&parsed);
 
-        // Surface directive errors AFTER applying (bug #629): server
-        // logging may only be enabled by a directive in this very file
-        // (server-log-file), so logging before applyDirectives still
-        // dropped every error on a cold default start.
+        // Surface directive errors (bugs #629/#632): after applying (the
+        // file log may only be enabled by a directive in this very file),
+        // AND via the in-memory show-messages path — the log gate alone
+        // still discards everything on a default cold start with stdio
+        // redirected to /dev/null. Errors surface even if applying failed.
         for (parsed.errors.items) |cfg_err| {
             std.log.warn("config error: {s}", .{cfg_err});
+            self.addLogMessage(cfg_err) catch |err| std.log.warn("config error surfacing failed: {any}", .{err});
         }
+
+        try apply_result;
     }
 
     pub fn loadDefaultConfig(self: *Server) ServerError!void {
@@ -7598,6 +7603,29 @@ test "writeFrameToClient drops oversized frames instead of killing the client �
     const pkt2 = protocol.Packet.make(.output, "ok");
     pkt2.header.encode(&hdr);
     try testing.expect(server.writeFrameToClient(dc, &hdr, "ok"));
+}
+
+test "loadConfigFile surfaces directive errors in show-messages — bug #632" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    const path = "/tmp/szn-cfg-632-test.conf";
+    defer _ = std.c.unlink(path);
+    const io_fns = struct {
+        extern "c" fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
+        extern "c" fn fputs(s: [*:0]const u8, stream: *anyopaque) c_int;
+        extern "c" fn fclose(stream: *anyopaque) c_int;
+    };
+    const f = io_fns.fopen(path, "w") orelse return error.TestUnexpectedResult;
+    _ = io_fns.fputs("bind-key -T copy-mode-vi q copy-mode\n", f);
+    _ = io_fns.fclose(f);
+
+    try server.loadConfigFile(path);
+    var found = false;
+    for (server.log_messages.items) |m| {
+        if (std.mem.indexOf(u8, m, "copy-mode-vi") != null) found = true;
+    }
+    try testing.expect(found);
 }
 
 test "applyDirectives coerces quoted non-string options and applies side effects, and runs slow if-shell non-blockingly — bug #557" {
