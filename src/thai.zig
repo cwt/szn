@@ -226,7 +226,7 @@ pub fn findThaiSyllableStart(cells: []const Cell, pos: usize, min_idx: usize) us
         // If this cell has a vowel mark, the consonant carrying it is the syllable base.
         if (cellHasVowelMark(c)) {
             // Check for initial consonant cluster (e.g. ปล, กร, คว, พร, ตร, กล / ປລ, ກຣ, ຄວ)
-            if (j > min_idx and isOnsetCluster(cells[j - 1].char, c.char)) {
+            if (j > min_idx and isClusterPair(cells[j - 1].char, c)) {
                 return j - 1;
             }
             return j;
@@ -236,7 +236,7 @@ pub fn findThaiSyllableStart(cells: []const Cell, pos: usize, min_idx: usize) us
         if (isThaiFollowingVowel(c.char)) {
             if (j > min_idx and isThaiBase(cells[j - 1].char)) {
                 var base_idx = j - 1;
-                if (base_idx > min_idx and isOnsetCluster(cells[base_idx - 1].char, cells[base_idx].char)) {
+                if (base_idx > min_idx and isClusterPair(cells[base_idx - 1].char, cells[base_idx])) {
                     base_idx -= 1;
                 }
                 return base_idx;
@@ -259,21 +259,70 @@ pub fn isSaraAm(cp: u21) bool {
     return cp == 0x0E33 or cp == 0x0EB3;
 }
 
-/// True if (first, second) is a two-consonant onset cluster (bugs #621/#625):
-/// กร กล กว ขร ขล ขว คร คล คว ตร ปร ปล พร พล ฟร ฟล ทร สร and the Lao
-/// equivalents. An explicit pair table — not "any obstruent + ร/ล/ว" —
-/// so ชรา/ตลาด/บริษัท keep their syllable breaks, inherent-vowel
-/// clusters (ตรง) still merge, and the forward/backward scans agree.
+/// True if (first, second) is a two-consonant onset cluster (bugs #621/#625/#628):
+/// กร กล กว ขร ขล ขว คร คล คว ตร ดร ปร ปล พร พล ฟร ฟล ผร ผล บร บล ทร
+/// and the ร-group ศร จร ซร สร as one class, plus Lao equivalents. An
+/// explicit pair table — not "any obstruent + ร/ล/ว" — so ชรา/ตลาด keep
+/// their syllable breaks, inherent-vowel clusters (ตรง) still merge, and
+/// the forward/backward scans agree.
 fn isOnsetCluster(first: u21, second: u21) bool {
     return switch (first) {
         0x0E01, 0x0E02, 0x0E03, 0x0E04 => second == 0x0E23 or second == 0x0E25 or second == 0x0E27, // ก ข ฃ ค + ร ล ว
-        0x0E15, 0x0E17, 0x0E2A => second == 0x0E23, // ต ท ส + ร
-        0x0E1B, 0x0E1E, 0x0E1F => second == 0x0E23 or second == 0x0E25, // ป พ ฟ + ร ล
+        0x0E08, 0x0E0C, 0x0E15, 0x0E17, 0x0E28, 0x0E2A => second == 0x0E23, // จ ซ ต ท ศ ส + ร (one group, bug #628)
+        0x0E14 => second == 0x0E23, // ด + ร
+        0x0E1A => second == 0x0E23 or second == 0x0E25, // บ + ร ล
+        0x0E1B, 0x0E1C, 0x0E1E, 0x0E1F => second == 0x0E23 or second == 0x0E25, // ป ผ พ ฟ + ร ล
         0x0E81, 0x0E82, 0x0E84 => second == 0x0EA3 or second == 0x0EA5 or second == 0x0EA7, // ກ ຂ ຄ + ຣ ລ ວ
         0x0E95 => second == 0x0EA3, // ຕ + ຣ
         0x0E9B, 0x0E9E, 0x0E9F => second == 0x0EA3 or second == 0x0EA5, // ປ ພ ຟ + ຣ ລ
         else => false,
     };
+}
+
+/// Obstruent initials that can head a ัว-nucleus syllable (bug #628):
+/// stops/fricatives — notably excluding sibilants, where ั on the next
+/// consonant belongs to the FIRST syllable (สวัสดี = สะ|วัด) and the
+/// boundary before ว must survive.
+fn isObstruentInitial(cp: u21) bool {
+    return switch (cp) {
+        0x0E01...0x0E06,
+        0x0E08,
+        0x0E0A,
+        0x0E0E,
+        0x0E14...0x0E20,
+        0x0E81,
+        0x0E82,
+        0x0E84,
+        0x0E88,
+        0x0E94,
+        0x0E95,
+        0x0E96,
+        0x0E97,
+        0x0E9A,
+        0x0E9B,
+        0x0E9E,
+        0x0E9F,
+        => true,
+        else => false,
+    };
+}
+
+/// Cluster-pair test for both scanners (bug #628): a listed onset cluster,
+/// or the ัว vowel — ว carrying SARA A (0x0E31 / Lao 0x0EB1) after an
+/// obstruent initial is a vowel carrier, not a consonant, so
+/// ตัว/ปวด/ชัวร์ stay one cluster while สวัสดี keeps its boundary.
+fn isClusterPair(first: u21, second: Cell) bool {
+    if (isOnsetCluster(first, second.char)) return true;
+    if (!isObstruentInitial(first)) return false;
+    if (second.char == 0x0E27) {
+        if (char_width.combiningCodepoint(second.comb1) == 0x0E31) return true;
+        if (char_width.combiningCodepoint(second.comb2) == 0x0E31) return true;
+    }
+    if (second.char == 0x0EA7) {
+        if (char_width.combiningCodepoint(second.comb1) == 0x0EB1) return true;
+        if (char_width.combiningCodepoint(second.comb2) == 0x0EB1) return true;
+    }
+    return false;
 }
 
 /// Find the end of a Thai or Lao visual cluster starting at position `start`.
@@ -322,7 +371,7 @@ pub fn findThaiClusterEnd(line: []const Cell, start: usize) usize {
         // vowel present; non-clusters (ชรา, ย+ว in เที่ยว, ส+ว in สวัสดี)
         // keep their syllable breaks for rewrap.
         pos += 1;
-        if (pos < line.len and isOnsetCluster(base_cp, line[pos].char)) {
+        if (pos < line.len and isClusterPair(base_cp, line[pos])) {
             pos += 1;
         }
     }
@@ -552,6 +601,54 @@ test "findThaiClusterEnd: inherent-vowel clusters merge, non-clusters do not —
     line3[1].comb1 = char_width.combiningIndex(0x0E31); // SARA A on WO WAEN
     try testing.expectEqual(@as(usize, 1), findThaiClusterEnd(&line3, 0));
     try testing.expectEqual(@as(usize, 1), findThaiSyllableStart(&line3, 2, 0));
+}
+
+test "findThaiClusterEnd: pair-table completeness and the ัว case — bug #628" {
+    // ผลัก: PHO + LO onset (ผ arm), MAI TAIKHU comb on LO, KO KAI coda.
+    var line = [_]Cell{
+        Cell.withChar(0x0E1C), // PHO PHUNG
+        Cell.withChar(0x0E25), // LO LING
+        Cell.withChar(0x0E01), // KO KAI
+    };
+    line[1].comb1 = char_width.combiningIndex(0x0E47);
+    try testing.expectEqual(@as(usize, 2), findThaiClusterEnd(&line, 0));
+
+    // บล็อก: BO + LO cluster (บ arm), MAI TAIKHU comb, O, KO.
+    var line2 = [_]Cell{
+        Cell.withChar(0x0E1A), // BO BAI MAI
+        Cell.withChar(0x0E25), // LO LING
+        Cell.withChar(0x0E2D), // O ANG
+        Cell.withChar(0x0E01), // KO KAI
+    };
+    line2[1].comb1 = char_width.combiningIndex(0x0E47);
+    try testing.expectEqual(@as(usize, 2), findThaiClusterEnd(&line2, 0));
+
+    // ศรี: SO SALA + RO cluster (ศร group), SARA II comb on RO.
+    var line3 = [_]Cell{
+        Cell.withChar(0x0E28), // SO SALA
+        Cell.withChar(0x0E23), // RO RUA
+    };
+    line3[1].comb1 = char_width.combiningIndex(0x0E35);
+    try testing.expectEqual(@as(usize, 2), findThaiClusterEnd(&line3, 0));
+
+    // ตัว: TO + WO carrying SARA A — the ัว vowel, one cluster.
+    var line4 = [_]Cell{
+        Cell.withChar(0x0E15), // TO TAO
+        Cell.withChar(0x0E27), // WO WAEN
+    };
+    line4[1].comb1 = char_width.combiningIndex(0x0E31);
+    try testing.expectEqual(@as(usize, 2), findThaiClusterEnd(&line4, 0));
+    // Backward scan agrees: syllable start of ัว is the ต cell.
+    try testing.expectEqual(@as(usize, 0), findThaiSyllableStart(&line4, 2, 0));
+
+    // ตลาด: TO + LO is NOT a cluster — break stays after ต.
+    var line5 = [_]Cell{
+        Cell.withChar(0x0E15), // TO TAO
+        Cell.withChar(0x0E25), // LO LING
+        Cell.withChar(0x0E32), // SARA AA
+        Cell.withChar(0x0E14), // DO DEK
+    };
+    try testing.expectEqual(@as(usize, 1), findThaiClusterEnd(&line5, 0));
 }
 
 test "findThaiClusterEnd: leading vowel + base + following vowel" {
