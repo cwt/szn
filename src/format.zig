@@ -780,14 +780,17 @@ fn expandSubstituteInto(allocator: std.mem.Allocator, out: *std.ArrayList(u8), c
     const pattern_raw = content[1..parts[0]];
     const replacement_raw = content[parts[0] + 1 .. parts[1]];
     const var_name_start = parts[1] + 1;
-    const segment = if (part_count >= 3) content[var_name_start..parts[2]] else content[var_name_start..];
-    // tmux form: s/pat/repl/[flags]:var — flags precede the colon (bug #607).
+    // Parse the whole tail after the 2nd delimiter as [flags]:var, also
+    // accepting the trailing-slash forms s/a/b/i/:var and s/a/b//:var
+    // (bug #626) — capping at the 3rd delimiter misread those segments.
+    const segment = content[var_name_start..];
     var flags_str: []const u8 = "";
     var var_name = segment;
     if (segment.len > 0 and segment[0] == ':') {
         var_name = segment[1..];
     } else if (std.mem.indexOfScalar(u8, segment, ':')) |ci| {
         flags_str = segment[0..ci];
+        while (flags_str.len > 0 and flags_str[flags_str.len - 1] == delim) flags_str = flags_str[0 .. flags_str.len - 1];
         var_name = segment[ci + 1 ..];
     }
 
@@ -1379,6 +1382,17 @@ test "substitute uses POSIX regex with backreferences — bug #607" {
     const r5 = try expand(testing.allocator, "#{s/^a/X/:path}", &ctx);
     defer testing.allocator.free(r5);
     try testing.expectEqualStrings("baaa", r5);
+
+    // Trailing-slash forms (bug #626): flags segment before the colon.
+    try ctx.set("path", "Hello HELLO");
+    const r4b = try expand(testing.allocator, "#{s/hello/x/i/:path}", &ctx);
+    defer testing.allocator.free(r4b);
+    try testing.expectEqualStrings("x x", r4b);
+
+    try ctx.set("path", "aaa");
+    const r4c = try expand(testing.allocator, "#{s/a/b//:path}", &ctx);
+    defer testing.allocator.free(r4c);
+    try testing.expectEqualStrings("bbb", r4c);
 
     // Invalid regex leaves the value unchanged (tmux format_sub behaviour).
     try ctx.set("path", "keepme");
