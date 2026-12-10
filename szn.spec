@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           szn
-Version:        0.13.1
+Version:        0.14.0
 Release:        1%{?dist}
 Summary:        Modern terminal multiplexer rewritten in Zig
 
@@ -56,6 +56,8 @@ XDG_RUNTIME_DIR=$(mktemp -d) %zig_test
 %{_bindir}/szn
 
 %changelog
+* Thu Dec 10 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.0-1
+- Release v0.14.0: 53-bug deep-audit sweep (#581-#633) — localtime_r stack-smash fix, server-freeze write loop, fd-recycle regression, format conditional/regex parity, sixel anchor correctness, Thai cluster table, gate-independent config error surfacing
 * Thu Dec 03 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.13.1-1
 - Release v0.13.1: raw Linux termios ioctls in compat.zig (fixes glibc stack overflow on riscv64 Release builds), TCSA validation, and compat unit tests
 
