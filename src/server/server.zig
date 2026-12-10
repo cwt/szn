@@ -507,6 +507,9 @@ pub const Server = struct {
         };
         var p = parsed_sub;
         defer p.deinit(self.allocator);
+        for (p.errors.items) |cfg_err| {
+            std.log.warn("if-shell config error: {s}", .{cfg_err});
+        }
         self.applyDirectives(&p) catch |err| {
             std.log.warn("if-shell apply failed: {any}", .{err});
         };
@@ -4399,6 +4402,13 @@ pub const Server = struct {
         const cfg_mod = @import("../cfg.zig");
         var parsed = try cfg_mod.parseConfig(self.allocator, content.items);
         defer parsed.deinit(self.allocator);
+
+        // Surface directive errors (bug #608 follow-up): rejected lines
+        // (bad -T table, unknown directive, ...) were recorded in
+        // parsed.errors but no caller ever read them — silently dropped.
+        for (parsed.errors.items) |cfg_err| {
+            std.log.warn("config error: {s}", .{cfg_err});
+        }
 
         try self.applyDirectives(&parsed);
     }
