@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           szn
-Version:        0.14.0
+Version:        0.14.1
 Release:        1%{?dist}
 Summary:        Modern terminal multiplexer rewritten in Zig
 
@@ -56,6 +56,9 @@ XDG_RUNTIME_DIR=$(mktemp -d) %zig_test
 %{_bindir}/szn
 
 %changelog
+* Sun Dec 13 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.1-1
+- Release v0.14.1: tmux-parity status-bar window-list overflow scrolling (< / > markers, active-tab focus, clipped click ranges) and OSC 0/2 pane_title vs ESC k window_name separation (#634)
+
 * Thu Dec 10 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.0-1
 - Release v0.14.0: 53-bug deep-audit sweep (#581-#633) — localtime_r stack-smash fix, server-freeze write loop, fd-recycle regression, format conditional/regex parity, sixel anchor correctness, Thai cluster table, gate-independent config error surfacing
 * Thu Dec 03 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.13.1-1
