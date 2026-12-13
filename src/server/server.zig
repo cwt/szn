@@ -657,8 +657,15 @@ pub const Server = struct {
             });
         }
 
-        // Pane title falls back to the active window name (OSC title not stored separately).
-        const pane_title: []const u8 = if (session.active_window) |aw| aw.name else "";
+        // Pane title comes from OSC 0/2 (Pane.getTitle), falling back to hostname
+        // or window name when unset — matching tmux/window.c:1506 (bug #634).
+        const pane_title: []const u8 = if (session.active_window) |aw| blk: {
+            if (aw.active_pane) |ap| {
+                const t = ap.getTitle();
+                if (t.len > 0) break :blk t;
+            }
+            break :blk if (self.host_name.len > 0) self.host_name else aw.name;
+        } else "";
         var pane_idx_buf: [16]u8 = undefined;
         const pane_idx_str: []const u8 = if (session.active_window) |aw|
             if (aw.active_pane) |ap|
@@ -3640,8 +3647,9 @@ pub const Server = struct {
             self.dirty = true;
         }
         for (session.windows.items) |win| {
-            if (win.name_dirty or win.active_pane_dirty) {
+            if (win.name_dirty or win.title_dirty or win.active_pane_dirty) {
                 win.name_dirty = false;
+                win.title_dirty = false;
                 win.active_pane_dirty = false;
                 self.status_dirty = true;
                 self.dirty = true;
@@ -3815,7 +3823,12 @@ pub const Server = struct {
                 ctx.set("session_name", session.name) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
                 ctx.set("pane_index", pane_idx_str) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
                 ctx.set("window_index", win_idx_str) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
-                ctx.set("pane_title", window.name) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
+                const border_pane_title: []const u8 = blk: {
+                    const t = pb.pane.getTitle();
+                    if (t.len > 0) break :blk t;
+                    break :blk if (self.host_name.len > 0) self.host_name else window.name;
+                };
+                ctx.set("pane_title", border_pane_title) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
                 ctx.set("window_name", window.name) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
                 ctx.set("host", self.host_name) catch |err| std.log.warn("ctx.set failed: {any}", .{err});
                 ctx.set("host_short", self.host_short) catch |err| std.log.warn("ctx.set failed: {any}", .{err});

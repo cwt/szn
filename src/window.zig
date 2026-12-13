@@ -14,6 +14,17 @@ const choose_mod = @import("choose.zig");
 
 pub const Error = screen.Error || pty_mod.Error || layout.LayoutError || options_mod.Error || error{PaneTooSmall};
 
+fn utf8PrefixLen(s: []const u8, max_bytes: usize) usize {
+    if (s.len <= max_bytes) return s.len;
+    var i: usize = 0;
+    while (i < s.len) {
+        const cp_len = std.unicode.utf8ByteSequenceLength(s[i]) catch 1;
+        if (i + cp_len > max_bytes) break;
+        i += cp_len;
+    }
+    return i;
+}
+
 /// Pane represents a single terminal pane within a window.
 pub const Pane = struct {
     id: u32,
@@ -25,6 +36,8 @@ pub const Pane = struct {
     window: ?*Window = null,
     title_cb: ?*const fn (ctx: ?*anyopaque, title: []const u8) void = null,
     title_ctx: ?*anyopaque = null,
+    title_buf: [256]u8 = undefined,
+    title_len: usize = 0,
     deinited: bool = false,
     /// Track whether this pane is still registered in a live window. Set to
     /// false in destroyPane and Session.killWindow so stale references can be
@@ -134,11 +147,35 @@ pub const Pane = struct {
         // that need the cwd re-derive it via pty.getCwd().
     }
 
+    pub fn getTitle(self: *const Pane) []const u8 {
+        return self.title_buf[0..self.title_len];
+    }
+
+    pub fn setTitle(self: *Pane, new_title: []const u8) void {
+        const len = utf8PrefixLen(new_title, self.title_buf.len);
+        const changed = (self.title_len != len or !std.mem.eql(u8, self.title_buf[0..self.title_len], new_title[0..len]));
+        @memcpy(self.title_buf[0..len], new_title[0..len]);
+        self.title_len = len;
+        if (changed) {
+            self.dirty = true;
+            if (self.border_format_cached) |bf| {
+                self.screen.grid.allocator.free(bf);
+                self.border_format_cached = null;
+            }
+            self.border_format_gen = 0;
+            if (self.window) |win| {
+                win.title_dirty = true;
+            }
+        }
+    }
+
     pub fn getParser(self: *Pane) *InputParser {
         if (self.parser == null) {
             self.parser = InputParser.init(&self.screen);
             self.parser.?.title_cb = paneTitleCallback;
             self.parser.?.title_ctx = self;
+            self.parser.?.rename_cb = paneRenameCallback;
+            self.parser.?.rename_ctx = self;
         }
         if (self.pty) |*p| {
             self.parser.?.pty = p;
@@ -311,10 +348,11 @@ pub const Window = struct {
     last_pgid_check_ms: i64 = 0,
     last_foreground_pgid: i32 = -1,
     name_dirty: bool = false,
+    title_dirty: bool = false,
     active_pane_dirty: bool = false,
 
     pub fn setName(self: *Window, new_name: []const u8) void {
-        const len = @min(new_name.len, self.name_buf.len);
+        const len = utf8PrefixLen(new_name, self.name_buf.len);
         const changed = (self.name.len != len or !std.mem.eql(u8, self.name, new_name[0..len]));
         @memcpy(self.name_buf[0..len], new_name[0..len]);
         self.name = self.name_buf[0..len];
@@ -546,6 +584,11 @@ pub const Window = struct {
 };
 
 fn paneTitleCallback(ctx: ?*anyopaque, title: []const u8) void {
+    const self: *Pane = @ptrCast(@alignCast(ctx orelse return));
+    self.setTitle(title);
+}
+
+fn paneRenameCallback(ctx: ?*anyopaque, title: []const u8) void {
     const self: *Pane = @ptrCast(@alignCast(ctx orelse return));
     if (self.title_cb) |cb| {
         cb(self.title_ctx, title);
@@ -1035,4 +1078,68 @@ test "Pane.feedPty stops reading immediately when pending_sixel is buffered" {
     var probe: [16]u8 = undefined;
     const rem = std.c.read(fds[0], &probe, probe.len);
     try testing.expect(rem > 0);
+}
+
+test "OSC 0/2 sets pane_title while ESC k sets window name — bug #634" {
+    var window = try Window.init(testing.allocator, 1, "shell", 80, 24, null, null);
+    defer window.deinit(testing.allocator);
+    window.name_dirty = false;
+    window.title_dirty = false;
+
+    const pane = window.active_pane.?;
+    window.registerPane(pane);
+    pane.border_format_cached = try pane.screen.grid.allocator.dupe(u8, "#{pane_title}");
+    pane.border_format_gen = 3;
+
+    const parser = pane.getParser();
+    try parser.feed("\x1b]0;very long osc title from app\x07");
+
+    try testing.expectEqualStrings("very long osc title from app", pane.getTitle());
+    try testing.expect(window.title_dirty);
+    try testing.expect(!window.name_dirty);
+    try testing.expect(pane.border_format_cached == null);
+    try testing.expectEqual(@as(u32, 0), pane.border_format_gen);
+    try testing.expectEqualStrings("shell", window.name);
+    try testing.expect(!window.has_custom_title);
+
+    window.title_dirty = false;
+    try parser.feed("\x1b]2;another osc title\x1b\\");
+    try testing.expectEqualStrings("another osc title", pane.getTitle());
+    try testing.expect(window.title_dirty);
+    try testing.expectEqualStrings("shell", window.name);
+    try testing.expect(!window.has_custom_title);
+
+    // ESC k explicitly renames the window and sets has_custom_title, then empty clears it.
+    window.setLastForegroundName("zsh");
+    try parser.feed("\x1bkvith\x1b\\");
+    try testing.expectEqualStrings("vith", window.name);
+    try testing.expect(window.has_custom_title);
+    try testing.expectEqualStrings("another osc title", pane.getTitle());
+
+    try parser.feed("\x1bk\x1b\\");
+    try testing.expect(!window.has_custom_title);
+    try testing.expectEqualStrings("zsh", window.name);
+}
+
+test "Pane.setTitle and Window.setName truncate >256-byte UTF-8 on codepoint boundary — bug #634" {
+    var window = try Window.init(testing.allocator, 1, "init", 80, 24, null, null);
+    defer window.deinit(testing.allocator);
+    const pane = window.active_pane.?;
+
+    // 90 repetitions of a 3-byte UTF-8 sequence ("あ" = E3 81 82) = 270 bytes (> 256).
+    const utf8_unit = "あ";
+    var long_buf: [270]u8 = undefined;
+    for (0..90) |idx| {
+        @memcpy(long_buf[idx * 3 .. idx * 3 + 3], utf8_unit);
+    }
+
+    pane.setTitle(&long_buf);
+    try testing.expect(pane.getTitle().len <= 256);
+    try testing.expectEqual(@as(usize, 255), pane.getTitle().len);
+    try testing.expect(std.unicode.utf8ValidateSlice(pane.getTitle()));
+
+    window.setName(&long_buf);
+    try testing.expect(window.name.len <= 256);
+    try testing.expectEqual(@as(usize, 255), window.name.len);
+    try testing.expect(std.unicode.utf8ValidateSlice(window.name));
 }

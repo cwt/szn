@@ -116,3 +116,76 @@ test "queueToClient / sendRequestCellSize self-heals on overflow instead of trun
     server.sendRequestCellSize();
     try std.testing.expectEqual(@as(usize, 0), dcp.out_buf.len());
 }
+
+test "OSC 0/2 long title updates status-right pane_title without bloating window tab — bug #634" {
+    var server = try Server.init(std.testing.allocator);
+    defer server.deinit();
+
+    const s = try server.newSession("s", 80, 1);
+    const w0 = s.windows.items[0];
+    w0.setName("zsh");
+    _ = try s.newWindow(std.testing.allocator, "editor");
+    _ = try s.newWindow(std.testing.allocator, "logs");
+    s.setActiveWindow(w0);
+
+    var fds: [2]c_int = undefined;
+    if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+    defer _ = std.c.close(fds[0]);
+    defer _ = std.c.close(fds[1]);
+    _ = try server.addDisplayClient(.{ .fd = fds[1], .sx = 80, .sy = 2 });
+
+    const parser = w0.active_pane.?.getParser();
+    try parser.feed("\x1b]0;very_long_application_title_that_exceeds_twenty_one_chars_completely\x07");
+
+    server.dirty = true;
+    server.renderToDisplayClient();
+
+    const line = server.display_clients.items[0].status_line.?;
+    try std.testing.expectEqualStrings("zsh", w0.name);
+    try std.testing.expect(std.mem.indexOf(u8, line, "0:zsh*") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "1:editor ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "2:logs ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "\"very_long_application\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "twenty_one_chars") == null);
+}
+
+test "explicit long tab name scrolls window list around active tab and preserves click hit-testing — bug #634" {
+    var server = try Server.init(std.testing.allocator);
+    defer server.deinit();
+
+    const s = try server.newSession("s", 80, 1);
+    const w0 = s.windows.items[0];
+    w0.setName("extremely_long_explicit_window_name_via_rename_or_esck_0123456789_abcdef");
+    const w1 = try s.newWindow(std.testing.allocator, "editor");
+    const w2 = try s.newWindow(std.testing.allocator, "logs");
+    try std.testing.expect(s.active_window == w2);
+
+    var fds: [2]c_int = undefined;
+    if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+    defer _ = std.c.close(fds[0]);
+    defer _ = std.c.close(fds[1]);
+    _ = try server.addDisplayClient(.{ .fd = fds[1], .sx = 80, .sy = 2 });
+
+    server.dirty = true;
+    server.renderToDisplayClient();
+
+    const line = server.display_clients.items[0].status_line.?;
+    try std.testing.expect(std.mem.indexOf(u8, line, "1:editor ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, line, "2:logs*") != null);
+    try std.testing.expect(server.status_click_ranges.items.len >= 2);
+
+    // Click the '<' overflow marker column immediately before the first window range: must NOT switch.
+    const marker_col = server.status_click_ranges.items[0].start_col - 1;
+    try std.testing.expectEqual(@as(u8, '<'), line[marker_col]);
+    try server.handleMouseFocus(marker_col, s.height);
+    try std.testing.expect(s.active_window == w2);
+
+    // Click inside window 1's rendered range: must switch to w1.
+    var w1_col: ?u32 = null;
+    for (server.status_click_ranges.items) |r| {
+        if (r.pos == 1) w1_col = r.start_col + (r.end_col - r.start_col) / 2;
+    }
+    try std.testing.expect(w1_col != null);
+    try server.handleMouseFocus(w1_col.?, s.height);
+    try std.testing.expect(s.active_window == w1);
+}

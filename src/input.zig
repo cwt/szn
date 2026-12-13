@@ -27,6 +27,9 @@ pub const InputParser = struct {
     utf8_expected: u8 = 0,
     title_cb: ?*const fn (ctx: ?*anyopaque, title: []const u8) void = null,
     title_ctx: ?*anyopaque = null,
+    rename_cb: ?*const fn (ctx: ?*anyopaque, title: []const u8) void = null,
+    rename_ctx: ?*anyopaque = null,
+    osc_is_rename: bool = false,
     clipboard_cb: ?*const fn (ctx: ?*anyopaque, target: []const u8, base64: []const u8) void = null,
     clipboard_ctx: ?*anyopaque = null,
     osc_colour_cb: ?*const fn (ctx: ?*anyopaque, kind: OscColourKind) ?[3]u8 = null,
@@ -67,6 +70,9 @@ pub const InputParser = struct {
             .utf8_expected = 0,
             .title_cb = null,
             .title_ctx = null,
+            .rename_cb = null,
+            .rename_ctx = null,
+            .osc_is_rename = false,
             .clipboard_cb = null,
             .clipboard_ctx = null,
             .osc_colour_cb = null,
@@ -88,6 +94,9 @@ pub const InputParser = struct {
         self.utf8_expected = 0;
         self.title_cb = null;
         self.title_ctx = null;
+        self.rename_cb = null;
+        self.rename_ctx = null;
+        self.osc_is_rename = false;
         self.clipboard_cb = null;
         self.clipboard_ctx = null;
         self.osc_colour_cb = null;
@@ -98,6 +107,9 @@ pub const InputParser = struct {
     }
 
     pub fn deinit(self: *InputParser) void {
+        self.rename_cb = null;
+        self.rename_ctx = null;
+        self.osc_is_rename = false;
         self.dcs_buf.deinit(self.screen.allocator);
         self.osc_buf.deinit(self.screen.allocator);
     }
@@ -198,6 +210,7 @@ pub const InputParser = struct {
         self.intermediate = 0;
         self.private_marker = 0;
         self.osc_buf.clearRetainingCapacity();
+        self.osc_is_rename = false;
         self.dcs_buf.clearRetainingCapacity();
         self.dcs_is_sixel = false;
     }
@@ -243,6 +256,7 @@ pub const InputParser = struct {
             0x9D => {
                 // 0x9D is 8-bit OSC (matching 7-bit ESC ]), not PM (bug #388).
                 self.state = .osc_string;
+                self.osc_is_rename = false;
                 self.osc_buf.clearRetainingCapacity();
                 self.clearParams();
             },
@@ -262,6 +276,7 @@ pub const InputParser = struct {
             },
             ']' => {
                 self.state = .osc_string;
+                self.osc_is_rename = false;
                 self.osc_buf.clearRetainingCapacity();
                 self.clearParams();
             },
@@ -277,10 +292,10 @@ pub const InputParser = struct {
             '=', '>' => {},
             '<' => {},
             'k' => {
-                // Screen / tmux window rename sequence: ESC k <title> ST (bug #563)
+                // Screen / tmux window rename sequence: ESC k <title> ST (bug #563, #634)
                 self.state = .osc_string;
+                self.osc_is_rename = true;
                 self.osc_buf.clearRetainingCapacity();
-                try self.osc_buf.appendSlice(self.screen.allocator, "0;");
                 self.clearParams();
             },
             0x20...0x2F => {
@@ -1013,6 +1028,8 @@ pub const InputParser = struct {
     }
 
     fn dispatchOsc(self: *InputParser, terminated_by_bel: bool) void {
+        const is_rename = self.osc_is_rename;
+        self.osc_is_rename = false;
         defer {
             if (self.osc_buf.capacity > 64 * 1024) {
                 self.osc_buf.deinit(self.screen.allocator);
@@ -1020,6 +1037,14 @@ pub const InputParser = struct {
             } else {
                 self.osc_buf.clearRetainingCapacity();
             }
+        }
+        if (is_rename) {
+            if (self.rename_cb) |cb| {
+                cb(self.rename_ctx, self.osc_buf.items);
+            } else if (self.title_cb) |cb| {
+                cb(self.title_ctx, self.osc_buf.items);
+            }
+            return;
         }
         const osc_len = self.osc_buf.items.len;
         // Find first semicolon to separate command
@@ -3092,4 +3117,55 @@ test "OSC 10/11 queries reply with X11 16-bit RGB matching terminator — bug #5
     colours.bg = null;
     try parser.feed("\x1b]11;?\x07\x1b[c");
     try testing.expectEqualStrings("\x1b[?63;4;22c", drainFd(p.read_fd, &buf));
+}
+
+test "OSC 0/2 routes to title_cb while ESC k routes to rename_cb — bug #634" {
+    var screen = try Screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+    var parser = InputParser.init(&screen);
+    defer parser.deinit();
+
+    var title_mock = TitleMock{};
+    var rename_mock = TitleMock{};
+    parser.title_cb = TitleMock.callback;
+    parser.title_ctx = &title_mock;
+    parser.rename_cb = TitleMock.callback;
+    parser.rename_ctx = &rename_mock;
+
+    // OSC 0 and OSC 2 must invoke only title_cb, never rename_cb.
+    try parser.feed("\x1b]0;pane\x07");
+    try testing.expect(title_mock.called);
+    try testing.expectEqualStrings("pane", title_mock.title[0..title_mock.len]);
+    try testing.expect(!rename_mock.called);
+
+    title_mock.called = false;
+    title_mock.len = 0;
+    try parser.feed("\x1b]2;pane2\x1b\\");
+    try testing.expect(title_mock.called);
+    try testing.expectEqualStrings("pane2", title_mock.title[0..title_mock.len]);
+    try testing.expect(!rename_mock.called);
+
+    // ESC k must invoke only rename_cb, never title_cb (including empty clear).
+    title_mock.called = false;
+    title_mock.len = 0;
+    try parser.feed("\x1bkwin\x1b\\");
+    try testing.expect(rename_mock.called);
+    try testing.expectEqualStrings("win", rename_mock.title[0..rename_mock.len]);
+    try testing.expect(!title_mock.called);
+
+    rename_mock.called = false;
+    rename_mock.len = 0;
+    try parser.feed("\x1bk\x1b\\");
+    try testing.expect(rename_mock.called);
+    try testing.expectEqual(@as(usize, 0), rename_mock.len);
+    try testing.expect(!title_mock.called);
+
+    // Aborted ESC k clears osc_is_rename so a following OSC 0 still invokes title_cb.
+    rename_mock.called = false;
+    try parser.feed("\x1bkaborted\x1b[31mX");
+    try testing.expect(!rename_mock.called);
+    try parser.feed("\x1b]0;after\x07");
+    try testing.expect(title_mock.called);
+    try testing.expectEqualStrings("after", title_mock.title[0..title_mock.len]);
+    try testing.expect(!rename_mock.called);
 }
