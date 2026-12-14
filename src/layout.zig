@@ -6,7 +6,14 @@ const Pane = window.Pane;
 pub const LayoutError = error{
     OutOfMemory,
     PaneNotFound,
+    LayoutTooDeep,
 };
+
+/// Maximum split-tree depth `splitPane` will create (bug #643). Several
+/// traversals (collectPaneBounds, extractFromNode, findSiblingOfNode,
+/// hasSplitOnAxisNode, collectLeafNodes) recurse once per level; 512 keeps
+/// worst-case stack use trivial while staying far beyond sane layouts.
+pub const MAX_LAYOUT_DEPTH: usize = 512;
 
 pub const SplitDir = enum(u8) {
     horizontal,
@@ -123,10 +130,37 @@ pub const Layout = struct {
         }
     }
 
+    /// Iterative depth of `target`'s leaf (root leaf = 0). Null means the
+    /// explicit stack could not grow (OOM) or the target is absent.
+    fn leafDepth(self: *Layout, target: *Pane) ?usize {
+        const Frame = struct { node: *Node, depth: usize };
+        var stack: std.ArrayList(Frame) = .empty;
+        defer stack.deinit(self.allocator);
+        stack.append(self.allocator, .{ .node = self.root, .depth = 0 }) catch return null;
+        while (stack.pop()) |frame| {
+            switch (frame.node.*) {
+                .leaf => |p| {
+                    if (p == target) return frame.depth;
+                },
+                .split => |sp| {
+                    stack.append(self.allocator, .{ .node = sp.a, .depth = frame.depth + 1 }) catch return null;
+                    stack.append(self.allocator, .{ .node = sp.b, .depth = frame.depth + 1 }) catch return null;
+                },
+            }
+        }
+        return null;
+    }
+
     pub fn splitPane(self: *Layout, allocator: std.mem.Allocator, pane: *Pane, direction: SplitDir, proportion: f64) !*Pane {
         _ = allocator;
         const a = self.allocator;
         const leaf_node = self.findLeafParent(self.root, pane) orelse return error.PaneNotFound;
+
+        // Bound creation-side depth so the recursive traversals stay
+        // stack-safe (bug #643). findLeafParent just proved the leaf
+        // exists, so a null depth here can only be stack OOM.
+        const depth = self.leafDepth(pane) orelse return error.OutOfMemory;
+        if (depth >= MAX_LAYOUT_DEPTH) return error.LayoutTooDeep;
 
         const parent_w = pane.screen.grid.width;
         const parent_h = pane.screen.grid.height;
@@ -470,6 +504,31 @@ test "findLeafParent finds panes deeper than the old depth-64 cap — bug #615" 
     try testing.expectEqual(@as(usize, 101), layout.countLeaves());
     try testing.expect(layout.findLeafParent(layout.root, first) != null);
     layout.deinit();
+}
+
+test "splitPane rejects splitting a leaf at MAX_LAYOUT_DEPTH — bug #643" {
+    const allocator = testing.allocator;
+    const first = try createTestPane(allocator, 0);
+    var layout = try Layout.init(allocator, first, 80, 24);
+    defer layout.deinit();
+
+    // Wrap manually (bypassing splitPane's own cap, like the #615 test) so
+    // `first` sits exactly at the cap; one more split must be rejected
+    // rather than deepening the recursive traversals further.
+    var id: u32 = 1;
+    while (id <= MAX_LAYOUT_DEPTH) : (id += 1) {
+        const side = try createTestPane(allocator, id);
+        const old_root = layout.root;
+        const new_root = try allocator.create(Node);
+        const split = try allocator.create(Split);
+        const side_node = try allocator.create(Node);
+        side_node.* = Node{ .leaf = side };
+        split.* = Split{ .direction = .vertical, .proportion = 0.5, .a = old_root, .b = side_node };
+        new_root.* = Node{ .split = split };
+        layout.root = new_root;
+    }
+
+    try testing.expectError(error.LayoutTooDeep, layout.splitPane(allocator, first, .horizontal, 0.5));
 }
 
 test "create layout with single pane" {
