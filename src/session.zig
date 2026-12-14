@@ -52,16 +52,13 @@ pub const Session = struct {
 
         const initial_win = try allocator.create(Window);
         errdefer allocator.destroy(initial_win);
-        initial_win.* = try Window.init(allocator, 0, name, width, height, &self.window_options, null);
+        try initial_win.init(allocator, 0, name, width, height, &self.window_options, null);
         errdefer initial_win.deinit(allocator);
-        initial_win.setName(name);
-        // Window.init sets pane.window to a stack-local pointer; fixup to the
-        // heap-allocated window so options lookups (remain-on-exit etc.) work.
-        const hlimit: ?u32 = if (self.options.get("history-limit")) |hl| @intCast(hl.number) else null;
-        for (initial_win.panes.items) |p| {
-            p.window = initial_win;
-            p.title_ctx = @ptrCast(initial_win);
-            if (hlimit) |hl| p.screen.grid.setHistoryLimit(hl);
+        if (self.options.get("history-limit")) |hl| {
+            const hlimit: u32 = @intCast(hl.number);
+            for (initial_win.panes.items) |p| {
+                p.screen.grid.setHistoryLimit(hlimit);
+            }
         }
         try self.windows.append(allocator, initial_win);
         self.active_window = initial_win;
@@ -111,14 +108,13 @@ pub const Session = struct {
         const win_id = self.next_win_id;
         const new_win = try a.create(Window);
         errdefer a.destroy(new_win);
-        new_win.* = try Window.init(a, @intCast(win_id), name, self.width, self.height, &self.window_options, null);
+        try new_win.init(a, @intCast(win_id), name, self.width, self.height, &self.window_options, null);
         errdefer new_win.deinit(a);
-        new_win.setName(name);
-        const hlimit: ?u32 = if (self.options.get("history-limit")) |hl| @intCast(hl.number) else null;
-        for (new_win.panes.items) |p| {
-            p.window = new_win;
-            p.title_ctx = @ptrCast(new_win);
-            if (hlimit) |hl| p.screen.grid.setHistoryLimit(hl);
+        if (self.options.get("history-limit")) |hl| {
+            const hlimit: u32 = @intCast(hl.number);
+            for (new_win.panes.items) |p| {
+                p.screen.grid.setHistoryLimit(hlimit);
+            }
         }
         try self.windows.append(a, new_win);
         self.next_win_id += 1;
@@ -168,7 +164,7 @@ pub const Session = struct {
         _ = allocator;
         const len = @min(new_name.len, self.name_buf.len);
         const changed = (self.name.len != len or !std.mem.eql(u8, self.name, new_name[0..len]));
-        @memcpy(self.name_buf[0..len], new_name[0..len]);
+        std.mem.copyForwards(u8, self.name_buf[0..len], new_name[0..len]);
         self.name = self.name_buf[0..len];
         if (changed) {
             self.active_window_dirty = true;

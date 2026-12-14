@@ -1420,7 +1420,8 @@ test "renderAll remaps pane hyperlinks into the merged screen" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-win", 10, 2, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-win", 10, 2, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -1673,7 +1674,8 @@ test "renderAll cursor visibility hide" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-win", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-win", 80, 23, null, null);
     defer win.deinit(allocator);
 
     const pane = win.active_pane.?;
@@ -1717,9 +1719,11 @@ test "renderAll honours force_clear from a non-active pane — bug #196" {
         .capture_allocator = allocator,
     };
 
-    var win1 = try Window.init(allocator, 1, "active", 40, 23, null, null);
+    var win1: Window = undefined;
+    try win1.init(allocator, 1, "active", 40, 23, null, null);
     defer win1.deinit(allocator);
-    var win2 = try Window.init(allocator, 2, "inactive", 40, 23, null, null);
+    var win2: Window = undefined;
+    try win2.init(allocator, 2, "inactive", 40, 23, null, null);
     defer win2.deinit(allocator);
     const active_pane = win1.active_pane.?;
     const inactive_pane = win2.active_pane.?;
@@ -1761,7 +1765,8 @@ test "renderSixelImages emits DCS at correct absolute position" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-sixel", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-sixel", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -1815,7 +1820,8 @@ test "renderSixelImages re-emits only a replaced image at the same anchor — bu
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "repl-sixel", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "repl-sixel", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -1857,9 +1863,11 @@ test "renderSixelImages renders sixel from every pane — bug #194" {
         .capture_allocator = allocator,
     };
 
-    var win1 = try Window.init(allocator, 1, "pane-a", 40, 23, null, null);
+    var win1: Window = undefined;
+    try win1.init(allocator, 1, "pane-a", 40, 23, null, null);
     defer win1.deinit(allocator);
-    var win2 = try Window.init(allocator, 2, "pane-b", 40, 23, null, null);
+    var win2: Window = undefined;
+    try win2.init(allocator, 2, "pane-b", 40, 23, null, null);
     defer win2.deinit(allocator);
     const pane1 = win1.active_pane.?;
     const pane2 = win2.active_pane.?;
@@ -1907,7 +1915,8 @@ test "renderSixelImages keeps partially-scrolled sixel visible — bug #197" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "partial", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "partial", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -1951,7 +1960,8 @@ test "renderSixelImages clips sixel to pane and erases when scrolled above the b
     };
 
     // A 5×10 cell image (50×200 px) in the LOWER pane (terminal rows 12..22).
-    var win = try Window.init(allocator, 1, "lower", 80, 11, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "lower", 80, 11, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -2001,7 +2011,8 @@ test "renderSixelImages erases previous position when image scrolls — bug #195
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "smear", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "smear", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -2046,7 +2057,8 @@ test "renderSixelImages erases removed image overlay — bug #195" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "ghost", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "ghost", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -2084,7 +2096,8 @@ test "renderSixelImages derives position from image anchor not cell comb — bug
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "anchor", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "anchor", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -2124,7 +2137,8 @@ test "sixel rendering with scrolling" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-sixel-scrolling", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-sixel-scrolling", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -2269,7 +2283,8 @@ test "renderAll clamps cursor to pane bounds when cursor.x equals grid width" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-win", 10, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-win", 10, 23, null, null);
     defer win.deinit(allocator);
 
     const pane = win.active_pane.?;
@@ -2318,7 +2333,8 @@ test "renderAll clamps cursor to pane bounds with pane offset" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-offset", 40, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-offset", 40, 23, null, null);
     defer win.deinit(allocator);
 
     const pane = win.active_pane.?;
@@ -2367,7 +2383,8 @@ test "renderAll clamps final cursor to terminal dimensions" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-clamp", 20, 9, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-clamp", 20, 9, null, null);
     defer win.deinit(allocator);
 
     const pane = win.active_pane.?;
@@ -2412,7 +2429,8 @@ test "renderAll cursor clamp with non-zero pane bounds" {
         .capture_allocator = allocator,
     };
 
-    var win = try Window.init(allocator, 1, "test-clamp-2", 30, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-clamp-2", 30, 23, null, null);
     defer win.deinit(allocator);
 
     const pane = win.active_pane.?;
@@ -2639,7 +2657,8 @@ test "renderAll second frame repaints only the changed row — bug #481" {
         .last_paste = &last_paste,
     };
 
-    var win = try Window.init(allocator, 1, "test-win", 80, 23, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "test-win", 80, 23, null, null);
     defer win.deinit(allocator);
     const pane = win.active_pane.?;
 
@@ -2898,7 +2917,8 @@ test "Display enterAltScreen and exitAltScreen sequences — bug #540" {
 
 test "renderAll preserves row-granular dirty flags across split borders and border_format" {
     const allocator = testing.allocator;
-    var win = try Window.init(allocator, 1, "split-dirty", 21, 11, null, null);
+    var win: Window = undefined;
+    try win.init(allocator, 1, "split-dirty", 21, 11, null, null);
     defer win.deinit(allocator);
 
     const p0 = win.active_pane.?;

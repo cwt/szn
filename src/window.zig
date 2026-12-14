@@ -154,7 +154,7 @@ pub const Pane = struct {
     pub fn setTitle(self: *Pane, new_title: []const u8) void {
         const len = utf8PrefixLen(new_title, self.title_buf.len);
         const changed = (self.title_len != len or !std.mem.eql(u8, self.title_buf[0..self.title_len], new_title[0..len]));
-        @memcpy(self.title_buf[0..len], new_title[0..len]);
+        std.mem.copyForwards(u8, self.title_buf[0..len], new_title[0..len]);
         self.title_len = len;
         if (changed) {
             self.dirty = true;
@@ -354,7 +354,7 @@ pub const Window = struct {
     pub fn setName(self: *Window, new_name: []const u8) void {
         const len = utf8PrefixLen(new_name, self.name_buf.len);
         const changed = (self.name.len != len or !std.mem.eql(u8, self.name, new_name[0..len]));
-        @memcpy(self.name_buf[0..len], new_name[0..len]);
+        std.mem.copyForwards(u8, self.name_buf[0..len], new_name[0..len]);
         self.name = self.name_buf[0..len];
         if (changed) {
             self.name_dirty = true;
@@ -366,15 +366,19 @@ pub const Window = struct {
 
     pub fn setLastForegroundName(self: *Window, fg_name: []const u8) void {
         const len = @min(fg_name.len, self.last_foreground_name_buf.len);
-        @memcpy(self.last_foreground_name_buf[0..len], fg_name[0..len]);
+        std.mem.copyForwards(u8, self.last_foreground_name_buf[0..len], fg_name[0..len]);
         self.last_foreground_name = self.last_foreground_name_buf[0..len];
     }
 
-    pub fn init(allocator: std.mem.Allocator, id: u32, name: []const u8, width: u32, height: u32, global_window_options: ?*const options_mod.Options, parent_screen: ?*const Screen) Error!Window {
+    /// Initialize `self` in-place so self-referential slices (`name` into
+    /// `name_buf`) and pane back-pointers (`pane.window`, `pane.title_ctx`)
+    /// bind directly to the window's final address rather than a stack-local
+    /// return temporary (bug #635).
+    pub fn init(self: *Window, allocator: std.mem.Allocator, id: u32, name: []const u8, width: u32, height: u32, global_window_options: ?*const options_mod.Options, parent_screen: ?*const Screen) Error!void {
         var options = if (global_window_options) |gwo| try gwo.clone(allocator) else try options_mod.Options.init(allocator, options_mod.WINDOW_OPTIONS);
         errdefer options.deinit();
 
-        var window = Window{
+        self.* = .{
             .allocator = allocator,
             .id = id,
             .name = "",
@@ -385,8 +389,10 @@ pub const Window = struct {
             .automatic_rename = true,
             .has_custom_title = false,
         };
-        window.setName(name);
-        var pane = try allocator.create(Pane);
+        const name_len = utf8PrefixLen(name, self.name_buf.len);
+        @memcpy(self.name_buf[0..name_len], name[0..name_len]);
+        self.name = self.name_buf[0..name_len];
+        const pane = try allocator.create(Pane);
         pane.* = Pane.init(allocator, 0, width, height) catch |err| {
             allocator.destroy(pane);
             return err;
@@ -402,12 +408,11 @@ pub const Window = struct {
             pane.screen.cell_px_width = ps.cell_px_width;
             pane.screen.cell_px_height = ps.cell_px_height;
         }
-        try window.panes.append(allocator, pane);
-        errdefer window.panes.deinit(allocator);
-        window.registerPane(pane);
-        window.active_pane = pane;
-        window.layout = try layout.Layout.init(allocator, pane, width, height);
-        return window;
+        try self.panes.append(allocator, pane);
+        errdefer self.panes.deinit(allocator);
+        self.registerPane(pane);
+        self.active_pane = pane;
+        self.layout = try layout.Layout.init(allocator, pane, width, height);
     }
 
     pub fn registerPane(self: *Window, pane: *Pane) void {
@@ -649,7 +654,8 @@ test "pane write string" {
 }
 
 test "create window with initial pane" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
     try testing.expectEqual(@as(u32, 1), window.id);
     try testing.expectEqualStrings("test", window.name);
@@ -661,7 +667,8 @@ test "splitPane rolls the layout tree back when the pane append fails — bug #5
     var i: usize = 0;
     while (i < 12) : (i += 1) {
         var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = i });
-        var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+        var window: Window = undefined;
+        try window.init(testing.allocator, 1, "test", 80, 24, null, null);
         defer window.deinit(testing.allocator);
 
         const first = window.panes.items[0];
@@ -690,7 +697,8 @@ test "splitPane rolls the layout tree back when the pane append fails — bug #5
 }
 
 test "add pane to window" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane = try window.addPane(testing.allocator);
@@ -699,7 +707,8 @@ test "add pane to window" {
 }
 
 test "remove pane from window" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane = try window.addPane(testing.allocator);
@@ -712,7 +721,8 @@ test "remove pane from window" {
 }
 
 test "set active pane" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane = try window.addPane(testing.allocator);
@@ -724,7 +734,8 @@ test "set active pane" {
 }
 
 test "remove active pane falls back to first" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const original = window.active_pane.?;
@@ -740,7 +751,8 @@ test "remove active pane falls back to first" {
 }
 
 test "nested split focus transition on exit" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane1 = window.active_pane.?;
@@ -765,7 +777,8 @@ test "nested split focus transition on exit" {
 }
 
 test "removePane preserves order of remaining panes — bug #617" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane1 = window.active_pane.?;
@@ -785,13 +798,15 @@ test "removePane preserves order of remaining panes — bug #617" {
 
 test "window name is not freed on deinit" {
     // Window.deinit frees the name — verify it doesn't double-free
-    var window = try Window.init(testing.allocator, 1, "test-name", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test-name", 80, 24, null, null);
     window.deinit(testing.allocator);
     // Should not crash
 }
 
 test "pane initial size matches window" {
-    var window = try Window.init(testing.allocator, 1, "test", 100, 40, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 100, 40, null, null);
     defer window.deinit(testing.allocator);
 
     try testing.expectEqual(@as(u32, 100), window.panes.items[0].screen.grid.width);
@@ -815,7 +830,8 @@ test "pane double deinit is safe" {
 }
 
 test "rotatePanes rotates layout tree leaves — bug #232" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane1 = window.panes.items[0];
@@ -831,7 +847,8 @@ test "rotatePanes rotates layout tree leaves — bug #232" {
 }
 
 test "rotatePanes failure leaves list and tree untouched — bug #622" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane1 = window.panes.items[0];
@@ -852,7 +869,8 @@ test "rotatePanes failure leaves list and tree untouched — bug #622" {
 }
 
 test "Window.resize restores dims on resizeNode failure alone — bug #616" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     // Fail resizeNode's first stack allocation only (no session involved):
@@ -873,15 +891,18 @@ test "Window.init and addPane cleanup on allocation failure — bug #239" {
     var failing_alloc = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
 
     // Test failing on 1st allocation (allocator.create(Pane))
-    try testing.expectError(error.OutOfMemory, Window.init(failing_alloc.allocator(), 1, "test", 80, 24, null, null));
+    var failed_window: Window = undefined;
+    try testing.expectError(error.OutOfMemory, failed_window.init(failing_alloc.allocator(), 1, "test", 80, 24, null, null));
 
     // Test successful Window.init cleaned up cleanly
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 }
 
 test "window setName and title callback — bug #313 #324" {
-    var window = try Window.init(testing.allocator, 1, "initial", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "initial", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     try testing.expectEqualStrings("initial", window.name);
@@ -915,7 +936,8 @@ test "enterCopyMode honours mode-keys option — bug #384" {
 }
 
 test "auto-rename avoids freeing name_buf and avoids aliased double-free — bug #358" {
-    var window = try Window.init(testing.allocator, 1, "initial", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "initial", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     // Mirror exactly what renderToDisplayClient's auto-rename does now.
@@ -948,7 +970,8 @@ test "auto-rename avoids freeing name_buf and avoids aliased double-free — bug
 }
 
 test "window resize and split invalidate cached pane-border-format — bug #433" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane = window.active_pane.?;
@@ -972,7 +995,8 @@ test "window resize and split invalidate cached pane-border-format — bug #433"
 }
 
 test "window rename invalidates cached pane-border-format — bug #571" {
-    var window = try Window.init(testing.allocator, 1, "old", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "old", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane = window.active_pane.?;
@@ -989,7 +1013,8 @@ test "window rename invalidates cached pane-border-format — bug #571" {
 }
 
 test "Pane.saveGrid and restoreSavedGrid recycle saved_grid in-place — bug #361" {
-    var window = try Window.init(testing.allocator, 1, "test", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "test", 80, 24, null, null);
     defer window.deinit(testing.allocator);
 
     const pane = window.active_pane.?;
@@ -1081,13 +1106,13 @@ test "Pane.feedPty stops reading immediately when pending_sixel is buffered" {
 }
 
 test "OSC 0/2 sets pane_title while ESC k sets window name — bug #634" {
-    var window = try Window.init(testing.allocator, 1, "shell", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "shell", 80, 24, null, null);
     defer window.deinit(testing.allocator);
-    window.name_dirty = false;
-    window.title_dirty = false;
 
     const pane = window.active_pane.?;
-    window.registerPane(pane);
+    try testing.expectEqual(&window, pane.window.?);
+    try testing.expectEqual(@as([*]const u8, &window.name_buf), window.name.ptr);
     pane.border_format_cached = try pane.screen.grid.allocator.dupe(u8, "#{pane_title}");
     pane.border_format_gen = 3;
 
@@ -1122,7 +1147,8 @@ test "OSC 0/2 sets pane_title while ESC k sets window name — bug #634" {
 }
 
 test "Pane.setTitle and Window.setName truncate >256-byte UTF-8 on codepoint boundary — bug #634" {
-    var window = try Window.init(testing.allocator, 1, "init", 80, 24, null, null);
+    var window: Window = undefined;
+    try window.init(testing.allocator, 1, "init", 80, 24, null, null);
     defer window.deinit(testing.allocator);
     const pane = window.active_pane.?;
 
@@ -1142,4 +1168,41 @@ test "Pane.setTitle and Window.setName truncate >256-byte UTF-8 on codepoint bou
     try testing.expect(window.name.len <= 256);
     try testing.expectEqual(@as(usize, 255), window.name.len);
     try testing.expect(std.unicode.utf8ValidateSlice(window.name));
+}
+
+test "Window.init binds inline name and pane back-pointers to final address — bug #635" {
+    var window: Window = undefined;
+    try window.init(testing.allocator, 7, "shell", 80, 24, null, null);
+    defer window.deinit(testing.allocator);
+
+    const pane = window.active_pane.?;
+    try testing.expectEqual(@as([*]const u8, &window.name_buf), window.name.ptr);
+    try testing.expectEqualStrings("shell", window.name);
+    try testing.expect(!window.name_dirty);
+    try testing.expectEqual(&window, pane.window.?);
+    try testing.expectEqual(@as(?*anyopaque, @ptrCast(&window)), pane.title_ctx);
+
+    // Self-aliasing setName / setLastForegroundName / setTitle must be safe.
+    window.setName(window.name);
+    try testing.expectEqualStrings("shell", window.name);
+    try testing.expect(!window.name_dirty);
+    window.setLastForegroundName("zsh");
+    window.setLastForegroundName(window.last_foreground_name);
+    try testing.expectEqualStrings("zsh", window.last_foreground_name);
+    pane.setTitle("vim");
+    pane.setTitle(pane.getTitle());
+    try testing.expectEqualStrings("vim", pane.getTitle());
+
+    // Exhaustive OOM cleanup across all Window.init allocation sites.
+    var fail_idx: usize = 0;
+    while (fail_idx < 10) : (fail_idx += 1) {
+        var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = fail_idx });
+        var tmp: Window = undefined;
+        if (tmp.init(failing.allocator(), 1, "oom", 80, 24, null, null)) |_| {
+            tmp.deinit(failing.allocator());
+            break;
+        } else |err| {
+            try testing.expectEqual(error.OutOfMemory, err);
+        }
+    }
 }

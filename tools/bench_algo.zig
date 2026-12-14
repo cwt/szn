@@ -900,7 +900,7 @@ fn seedSixelSlot(scr: *Screen, slot: usize, img: screen_mod.SixelImage, refcount
 
 const RenderSixelState = struct {
     alloc: std.mem.Allocator,
-    win: Window,
+    win: *Window,
     capture_buf: std.ArrayList(u8),
     last_cells: std.ArrayList(Cell),
     last_sx: u32 = 0,
@@ -908,7 +908,9 @@ const RenderSixelState = struct {
     merged_screen: ?Screen = null,
 
     fn init(alloc: std.mem.Allocator, num_sixels: usize) !RenderSixelState {
-        var win = try Window.init(alloc, 1, "sixel", 200, 60, null, null);
+        const win = try alloc.create(Window);
+        errdefer alloc.destroy(win);
+        try win.init(alloc, 1, "sixel", 200, 60, null, null);
         errdefer win.deinit(alloc);
         const pane = win.active_pane.?;
         pane.screen.cell_size_known = true;
@@ -967,7 +969,7 @@ const RenderSixelState = struct {
 
         const disp = st.display();
         const bounds = [_]PaneBounds{.{ .pane = pane, .x = 0, .y = 0, .w = 200, .h = 60 }};
-        const wins = [_]*Window{&st.win};
+        const wins = [_]*Window{st.win};
         pane.dirty = true;
         try disp.renderAll(
             alloc,
@@ -975,7 +977,7 @@ const RenderSixelState = struct {
             pane,
             "bench",
             &wins,
-            &st.win,
+            st.win,
             st.win.layout.root,
             defaultTheme(),
             null,
@@ -995,6 +997,7 @@ const RenderSixelState = struct {
         self.last_cells.deinit(self.alloc);
         self.capture_buf.deinit(self.alloc);
         self.win.deinit(self.alloc);
+        self.alloc.destroy(self.win);
     }
 
     fn display(self: *RenderSixelState) Display {
@@ -1014,7 +1017,7 @@ const RenderSixelState = struct {
     fn stepOnce(self: *RenderSixelState) !u64 {
         const pane = self.win.active_pane.?;
         const bounds = [_]PaneBounds{.{ .pane = pane, .x = 0, .y = 0, .w = 200, .h = 60 }};
-        const wins = [_]*Window{&self.win};
+        const wins = [_]*Window{self.win};
         self.capture_buf.clearRetainingCapacity();
         pane.dirty = true;
 
@@ -1026,7 +1029,7 @@ const RenderSixelState = struct {
             pane,
             "bench",
             &wins,
-            &self.win,
+            self.win,
             self.win.layout.root,
             defaultTheme(),
             null,
@@ -1069,7 +1072,7 @@ const RenderSixelGridCtx = struct {
 
 const RenderSplitState = struct {
     alloc: std.mem.Allocator,
-    win: Window,
+    win: *Window,
     bounds: std.ArrayList(PaneBounds),
     capture_buf: std.ArrayList(u8),
     last_cells: std.ArrayList(Cell),
@@ -1079,7 +1082,9 @@ const RenderSplitState = struct {
     toggle: bool = false,
 
     fn init(alloc: std.mem.Allocator, pane_count: usize) !RenderSplitState {
-        var win = try Window.init(alloc, 1, "split", 200, 60, null, null);
+        const win = try alloc.create(Window);
+        errdefer alloc.destroy(win);
+        try win.init(alloc, 1, "split", 200, 60, null, null);
         errdefer win.deinit(alloc);
 
         if (pane_count >= 4) {
@@ -1128,14 +1133,14 @@ const RenderSplitState = struct {
 
         // Initial full rebuild to prime merged_screen and last_cells
         const disp = state.display();
-        const wins = [_]*Window{&state.win};
+        const wins = [_]*Window{state.win};
         try disp.renderAll(
             alloc,
             state.bounds.items,
             state.win.panes.items[0],
             "bench",
             &wins,
-            &state.win,
+            state.win,
             state.win.layout.root,
             defaultTheme(),
             null,
@@ -1157,6 +1162,7 @@ const RenderSplitState = struct {
         self.capture_buf.deinit(self.alloc);
         self.bounds.deinit(self.alloc);
         self.win.deinit(self.alloc);
+        self.alloc.destroy(self.win);
     }
 
     fn display(self: *RenderSplitState) Display {
@@ -1181,7 +1187,7 @@ const RenderSplitState = struct {
         self.capture_buf.clearRetainingCapacity();
 
         const disp = self.display();
-        const wins = [_]*Window{&self.win};
+        const wins = [_]*Window{self.win};
         const t0 = compat.monotonicNs();
         try disp.renderAll(
             self.alloc,
@@ -1189,7 +1195,7 @@ const RenderSplitState = struct {
             p0,
             "bench",
             &wins,
-            &self.win,
+            self.win,
             self.win.layout.root,
             defaultTheme(),
             null,
