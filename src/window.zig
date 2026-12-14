@@ -113,6 +113,10 @@ pub const Pane = struct {
                 self.screen.grid = fallback;
             } else |_| {}
         }
+        // Any path that replaced screen.grid (the fallback fresh grid, or
+        // the moved saved-grid clone) must rebind the eviction context to
+        // this screen; Grid.init defaults it to null (bug #637).
+        self.screen.setupGridEviction();
         self.dirty = true;
     }
 
@@ -1044,6 +1048,57 @@ test "Pane.saveGrid and restoreSavedGrid recycle saved_grid in-place — bug #36
     pane.restoreSavedGrid();
     try testing.expectEqual(@as(u21, 'B'), pane.screen.grid.getCell(0, 0).char);
     try testing.expect(pane.saved_grid != null);
+}
+
+test "Pane.restoreSavedGrid rebinds the grid eviction context on every path — bug #637" {
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 1, 80, 24);
+    defer pane.deinit();
+
+    // No saved_grid: restore falls back to a fresh Grid.init, whose
+    // on_line_evict/on_line_evict_ctx default to null (bug #637).
+    try testing.expect(pane.saved_grid == null);
+    pane.restoreSavedGrid();
+    try testing.expect(pane.screen.grid.on_line_evict != null);
+    try testing.expectEqual(
+        @as(?*anyopaque, @ptrCast(&pane.screen)),
+        pane.screen.grid.on_line_evict_ctx,
+    );
+
+    // The rebound context must be usable: evicting a sixel marker line
+    // from history drops its refcount through screenEvictCallback.
+    pane.screen.cell_size_known = true;
+    pane.screen.cursor = .{};
+    const dcs = try testing.allocator.dupe(u8, "\x1bPqX\x1b\\");
+    try pane.screen.addSixelImage(dcs, 10, 20);
+    try testing.expectEqual(@as(usize, 1), pane.screen.sixel_refcounts[0]);
+    try pane.screen.grid.scrollUp();
+    try testing.expectEqual(@as(usize, 1), pane.screen.grid.historyLen());
+    pane.screen.grid.setHistoryLimit(0);
+    try testing.expectEqual(@as(usize, 0), pane.screen.grid.historyLen());
+    try testing.expectEqual(@as(usize, 0), pane.screen.sixel_refcounts[0]);
+
+    // Mismatched-size saved_grid: restore moves the clone into screen.grid;
+    // the context must still name this screen afterwards.
+    try pane.saveGrid();
+    try pane.screen.resize(40, 12);
+    try testing.expectEqual(@as(u32, 40), pane.screen.grid.width);
+    pane.restoreSavedGrid();
+    try testing.expectEqual(@as(u32, 80), pane.screen.grid.width);
+    try testing.expect(pane.saved_grid == null);
+    try testing.expectEqual(
+        @as(?*anyopaque, @ptrCast(&pane.screen)),
+        pane.screen.grid.on_line_evict_ctx,
+    );
+
+    // Same-size saved_grid: in-place copyVisibleFrom keeps the grid (and
+    // its context); assert the invariant holds there too.
+    try pane.saveGrid();
+    pane.restoreSavedGrid();
+    try testing.expectEqual(
+        @as(?*anyopaque, @ptrCast(&pane.screen)),
+        pane.screen.grid.on_line_evict_ctx,
+    );
 }
 
 test "Pane.feedPty preserves dirty state on mid-loop EOF and respects budget" {
