@@ -1384,7 +1384,19 @@ pub const Server = struct {
                     const detach_pkt = protocol.Packet.make(.detach, "");
                     var detach_buf: [128]u8 = undefined;
                     const ser = detach_pkt.serialize(&detach_buf);
-                    _ = c.write(cfd, ser.ptr, ser.len);
+                    // Drive partial writes to completion before the close
+                    // in removeClient: a single c.write on this
+                    // non-blocking fd could stop mid-packet (bug #641).
+                    // Would-block still falls through to the close, whose
+                    // EOF is the backstop, but the common case must not
+                    // rely on it.
+                    var detach_off: usize = 0;
+                    while (detach_off < ser.len) {
+                        switch (io.writeOnce(cfd, ser[detach_off..])) {
+                            .wrote => |w| detach_off += w,
+                            .would_block, .closed, .failed => break,
+                        }
+                    }
                     self.removeClient(cfd);
                     if (self.current_client_fd == cfd) {
                         self.current_client_fd = null;
