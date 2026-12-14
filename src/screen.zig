@@ -180,15 +180,17 @@ pub const Screen = struct {
     kitty_kbd_stack: [8]u32 = std.mem.zeroes([8]u32),
     kitty_kbd_stack_len: u8 = 0,
 
-    pub fn init(allocator: std.mem.Allocator, width: u32, height: u32) Error!Screen {
-        var screen = Screen{
+    /// Initialize `self` in-place so `grid.on_line_evict_ctx` — and the same
+    /// context on `alt_grid` — bind to the screen's final address rather than
+    /// a stack-local return temporary (bug #636).
+    pub fn init(self: *Screen, allocator: std.mem.Allocator, width: u32, height: u32) Error!void {
+        self.* = .{
             .allocator = allocator,
             .grid = try Grid.init(allocator, width, height),
             .hyperlinks = hyperlink.Store.init(allocator),
             .copy_mode = null,
         };
-        screen.setupGridEviction();
-        return screen;
+        self.setupGridEviction();
     }
 
     pub fn deinit(self: *Screen) void {
@@ -2003,14 +2005,16 @@ pub const Screen = struct {
 // ── Tests ──
 
 test "create screen" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     try testing.expectEqual(@as(u32, 80), screen.grid.width);
     try testing.expectEqual(@as(u32, 24), screen.grid.height);
 }
 
 test "write char advances cursor" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar('A');
@@ -2020,7 +2024,8 @@ test "write char advances cursor" {
 }
 
 test "write string" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeStr("Hello");
@@ -2030,7 +2035,8 @@ test "write string" {
 }
 
 test "newline moves to next line" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     // LF moves down only; cursor X is preserved (CR resets X separately).
@@ -2043,7 +2049,8 @@ test "newline moves to next line" {
 }
 
 test "carriage return resets x" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeStr("hello\rX");
@@ -2052,7 +2059,8 @@ test "carriage return resets x" {
 }
 
 test "line wrapping" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
 
     try screen.writeStr("123456789A");
@@ -2069,7 +2077,8 @@ test "line wrapping" {
 }
 
 test "auto-wrap marks source line as wrapped" {
-    var screen = try Screen.init(testing.allocator, 5, 10);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 10);
     defer screen.deinit();
 
     try screen.writeStr("ABCDE");
@@ -2081,7 +2090,8 @@ test "auto-wrap marks source line as wrapped" {
 }
 
 test "auto-wrap wide char marks source line as wrapped" {
-    var screen = try Screen.init(testing.allocator, 10, 10);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 10);
     defer screen.deinit();
 
     try screen.writeStr("123456789");
@@ -2094,7 +2104,8 @@ test "auto-wrap wide char marks source line as wrapped" {
 }
 
 test "auto-wrap followed by newline does not propagate wrapped flag" {
-    var screen = try Screen.init(testing.allocator, 5, 10);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 10);
     defer screen.deinit();
 
     // Write 6 characters (causes wrap to line 1)
@@ -2110,7 +2121,8 @@ test "auto-wrap followed by newline does not propagate wrapped flag" {
 }
 
 test "scrolling when full" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
 
     try screen.writeStr("line1\nline2\nline3\nline4\n");
@@ -2118,7 +2130,8 @@ test "scrolling when full" {
 }
 
 test "cursor positioning" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     screen.setCursorAbs(40, 12);
@@ -2127,7 +2140,8 @@ test "cursor positioning" {
 }
 
 test "set cursor clamps to bounds" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     screen.setCursorAbs(999, 999);
@@ -2136,7 +2150,8 @@ test "set cursor clamps to bounds" {
 }
 
 test "clear line" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeStr("hello");
@@ -2146,7 +2161,8 @@ test "clear line" {
 }
 
 test "clear screen" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeStr("hello");
@@ -2155,7 +2171,8 @@ test "clear screen" {
 }
 
 test "alt screen swap" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeStr("normal screen");
@@ -2175,7 +2192,8 @@ test "alt screen swap" {
 }
 
 test "insert mode shifts cells right" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
 
     try screen.writeStr("ABCDE");
@@ -2192,7 +2210,8 @@ test "insert mode shifts cells right" {
 }
 
 test "Tab moves to next tab stop" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar('\t');
@@ -2200,7 +2219,8 @@ test "Tab moves to next tab stop" {
 }
 
 test "control chars are ignored" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar(0x01);
@@ -2209,7 +2229,8 @@ test "control chars are ignored" {
 }
 
 test "cursorUp clamped to top" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 2;
     screen.cursorUp(10);
@@ -2217,7 +2238,8 @@ test "cursorUp clamped to top" {
 }
 
 test "cursorDown clamped to bottom" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 20;
     screen.cursorDown(10);
@@ -2225,7 +2247,8 @@ test "cursorDown clamped to bottom" {
 }
 
 test "cursorForward clamped to right" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 75;
     screen.cursorForward(10);
@@ -2233,14 +2256,16 @@ test "cursorForward clamped to right" {
 }
 
 test "cursorBack won't underflow" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursorBack(5);
     try testing.expectEqual(@as(u32, 0), screen.cursor.x);
 }
 
 test "eraseLine mode 1 clears from start to cursor" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     try screen.writeStr("ABCDE");
     screen.cursor.x = 2;
@@ -2252,7 +2277,8 @@ test "eraseLine mode 1 clears from start to cursor" {
 }
 
 test "eraseLine mode 2 clears entire line" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     try screen.writeStr("ABCDE");
     screen.eraseLine(2);
@@ -2260,7 +2286,8 @@ test "eraseLine mode 2 clears entire line" {
 }
 
 test "eraseDisplay mode 2 clears all" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     try screen.writeStr("line1\nline2\nline3");
     screen.eraseDisplay(2);
@@ -2268,7 +2295,8 @@ test "eraseDisplay mode 2 clears all" {
 }
 
 test "eraseDisplay only force_clears when an overlapping sixel is removed — bug #201" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     const dcs = try testing.allocator.dupe(u8, "\x1bPqX\x1b\\");
@@ -2288,7 +2316,8 @@ test "eraseDisplay only force_clears when an overlapping sixel is removed — bu
 }
 
 test "addSixelImage uses configurable cell pixel size — bug #199" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     // Non-default terminal cell metrics (8×16 instead of the hardcoded 10×20).
@@ -2308,7 +2337,8 @@ test "addSixelImage uses configurable cell pixel size — bug #199" {
 }
 
 test "addSixelImage drops an image larger than the pane — bug #203" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     // 2000px tall at 20px/cell = 100 rows > 24 grid rows: undisplayable.
     screen.cell_px_width = 20;
@@ -2328,7 +2358,8 @@ test "addSixelImage drops an image larger than the pane — bug #203" {
 }
 
 test "addSixelImage drops a sixel whose DCS exceeds the frame size cap — bug #298" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_px_width = 20;
     screen.cell_px_height = 20;
@@ -2348,7 +2379,8 @@ test "addSixelImage drops a sixel whose DCS exceeds the frame size cap — bug #
 }
 
 test "addSixelImage buffers an image before cell size is known — bug #203" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_px_width = 20;
     screen.cell_px_height = 20;
@@ -2367,7 +2399,8 @@ test "addSixelImage buffers an image before cell size is known — bug #203" {
 }
 
 test "addSixelImage replays a buffered image once cell size is known — bug #204" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_px_width = 20;
     screen.cell_px_height = 20;
@@ -2396,7 +2429,8 @@ test "addSixelImage replays a buffered image once cell size is known — bug #20
 }
 
 test "flushPendingSixel keeps pending sixel when cell size unknown — bug #454" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = false;
 
@@ -2413,7 +2447,8 @@ test "flushPendingSixel keeps pending sixel when cell size unknown — bug #454"
 }
 
 test "TAB is safe with zero tab stop or zero grid width — bug #463" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     screen.tab_stop = 0;
@@ -2428,7 +2463,8 @@ test "TAB is safe with zero tab stop or zero grid width — bug #463" {
 }
 
 test "placeSixelImage drops absurd wire dimensions instead of wrapping — bug #464" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.cell_px_width = 10;
@@ -2446,7 +2482,8 @@ test "placeSixelImage drops absurd wire dimensions instead of wrapping — bug #
 }
 
 test "cursor save and restore" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 10;
     screen.cursor.y = 5;
@@ -2459,7 +2496,8 @@ test "cursor save and restore" {
 }
 
 test "setSgr bold + italic" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     screen.setSgr(&[_]u32{ 1, 3 }, &[_]bool{ false, false });
     try screen.writeChar('X');
@@ -2468,7 +2506,8 @@ test "setSgr bold + italic" {
 }
 
 test "setSgr empty resets" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     screen.setSgr(&[_]u32{1}, &[_]bool{false});
     screen.setSgr(&.{}, &.{});
@@ -2476,7 +2515,8 @@ test "setSgr empty resets" {
 }
 
 test "setSgr out-of-range colour params do not panic — bug #354" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
 
     // Saturated-parser worst cases: huge palette index and RGB channels.
@@ -2500,7 +2540,8 @@ test "setSgr out-of-range colour params do not panic — bug #354" {
 }
 
 test "origin mode clamps cursor" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     screen.setOriginMode(true);
@@ -2508,7 +2549,8 @@ test "origin mode clamps cursor" {
 }
 
 test "LF below scroll region clamps without whole-grid scroll — bug #368" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
 
     // Region rows 1..3; park the cursor below it on the last screen row.
@@ -2535,7 +2577,8 @@ test "LF below scroll region clamps without whole-grid scroll — bug #368" {
 }
 
 test "LF at region bottom scrolls only the region — bug #368" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     screen.cursor.x = 0;
@@ -2551,7 +2594,8 @@ test "LF at region bottom scrolls only the region — bug #368" {
 }
 
 test "resize clamps scroll region and saved cursor — bug #372" {
-    var screen = try Screen.init(testing.allocator, 20, 20);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 20, 20);
     defer screen.deinit();
 
     // Region rows 5..15 and a saved cursor near the bottom-right.
@@ -2574,7 +2618,8 @@ test "resize clamps scroll region and saved cursor — bug #372" {
 }
 
 test "scroll region with cursor up (origin mode)" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     screen.setOriginMode(true);
@@ -2584,7 +2629,8 @@ test "scroll region with cursor up (origin mode)" {
 }
 
 test "scroll region with cursor down (origin mode)" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     screen.setOriginMode(true);
@@ -2594,7 +2640,8 @@ test "scroll region with cursor down (origin mode)" {
 }
 
 test "index within scroll region" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     try screen.writeStr("aaa\nbbb\nccc\nddd\neee");
@@ -2604,7 +2651,8 @@ test "index within scroll region" {
 }
 
 test "reverse index within scroll region" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     screen.cursor.y = 1;
@@ -2613,7 +2661,8 @@ test "reverse index within scroll region" {
 }
 
 test "hard reset restores defaults" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     screen.mode.line_wrap = false;
     screen.mode.insert = true;
@@ -2626,7 +2675,8 @@ test "hard reset restores defaults" {
 }
 
 test "setCursorAbs absolute positioning" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.setCursorAbs(40, 12);
     try testing.expectEqual(@as(u32, 40), screen.cursor.x);
@@ -2634,14 +2684,16 @@ test "setCursorAbs absolute positioning" {
 }
 
 test "BEL is ignored" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     try screen.writeChar(0x07);
     try testing.expectEqual(@as(u32, 0), screen.cursor.x);
 }
 
 test "BS moves cursor left" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     screen.cursor.x = 5;
     try screen.writeChar(0x08);
@@ -2649,14 +2701,16 @@ test "BS moves cursor left" {
 }
 
 test "BS at column 0 does nothing" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     try screen.writeChar(0x08);
     try testing.expectEqual(@as(u32, 0), screen.cursor.x);
 }
 
 test "line wrapping with scroll region" {
-    var screen = try Screen.init(testing.allocator, 5, 4);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 4);
     defer screen.deinit();
 
     // Scroll region: lines 1 to 2 inclusive (0-indexed: 0, 1, 2, 3)
@@ -2679,7 +2733,8 @@ test "line wrapping with scroll region" {
 }
 
 test "line wrapping outside scroll region" {
-    var screen = try Screen.init(testing.allocator, 5, 4);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 4);
     defer screen.deinit();
 
     // Scroll region: lines 1 to 2 inclusive (0-indexed: 0, 1, 2, 3)
@@ -2700,7 +2755,8 @@ test "line wrapping outside scroll region" {
 }
 
 test "useAltScreen saves and restores cursor" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     // Position cursor on main screen
@@ -2732,7 +2788,8 @@ test "useAltScreen saves and restores cursor" {
 }
 
 test "resetHard discards scrollback history with its sixel images — bug #590" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -2752,7 +2809,8 @@ test "resetHard discards scrollback history with its sixel images — bug #590" 
 }
 
 test "ED2 blanks sixel markers retained in history when freeing the slot — bug #593" {
-    var screen = try Screen.init(testing.allocator, 80, 6);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 6);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -2780,7 +2838,8 @@ test "ED2 blanks sixel markers retained in history when freeing the slot — bug
 }
 
 test "saveCursor/restoreCursor round-trips rendition and origin mode — bug #589" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     // Save under bold/red with origin mode on.
@@ -2814,7 +2873,8 @@ test "saveCursor/restoreCursor round-trips rendition and origin mode — bug #58
 }
 
 test "insertLines/deleteLines above the scroll region are no-ops — bug #591" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
 
     try screen.writeStr("00000\r\n11111\r\n22222\r\n33333\r\n44444");
@@ -2839,7 +2899,8 @@ test "insertLines/deleteLines above the scroll region are no-ops — bug #591" {
 }
 
 test "scrollUp and scrollDown respect scroll region" {
-    var screen = try Screen.init(testing.allocator, 15, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 15, 5);
     defer screen.deinit();
 
     // Populate lines
@@ -2880,7 +2941,8 @@ test "scrollUp and scrollDown respect scroll region" {
 }
 
 test "scroll operations clear wrapped flag on blanked lines — bug #419" {
-    var screen = try Screen.init(testing.allocator, 10, 4);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 4);
     defer screen.deinit();
 
     // Mark all lines wrapped
@@ -2911,7 +2973,8 @@ test "scroll operations clear wrapped flag on blanked lines — bug #419" {
 }
 
 test "writeChar: combining character attaches to previous cell" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar('ก');
@@ -2931,7 +2994,8 @@ test "writeChar: combining character attaches to previous cell" {
 }
 
 test "writeChar: two combining marks stack correctly (Thai ที่)" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar(0x0E17); // ท (tho thahan)
@@ -2950,7 +3014,8 @@ test "writeChar: two combining marks stack correctly (Thai ที่)" {
 }
 
 test "writeChar: combining char at column 0 is ignored" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     screen.cursor.x = 0;
@@ -2961,7 +3026,8 @@ test "writeChar: combining char at column 0 is ignored" {
 }
 
 test "writeChar: wide character writes padding cell" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar(0x4E2D); // CJK ideograph (wide)
@@ -2974,7 +3040,8 @@ test "writeChar: wide character writes padding cell" {
 }
 
 test "writeChar: combining after wide character" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.writeChar(0x4E2D); // wide CJK
@@ -2989,7 +3056,8 @@ test "writeChar: combining after wide character" {
 }
 
 test "sixel scrolling" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3033,7 +3101,8 @@ test "sixel scrolling" {
 }
 
 test "sixel clearing" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3103,7 +3172,8 @@ test "sixel clearing" {
 }
 
 test "shiftSixelAnchors only shifts images on the active screen — bug #219" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3140,7 +3210,8 @@ test "shiftSixelAnchors only shifts images on the active screen — bug #219" {
 }
 
 test "anchor shifting is anchor-based for multi-row images — bug #624" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3193,7 +3264,8 @@ test "anchor shifting is anchor-based for multi-row images — bug #624" {
 }
 
 test "anchor discarded-zone clamps in both directions — bug #627" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.setScrollRegion(5, 15);
@@ -3233,7 +3305,8 @@ test "anchor discarded-zone clamps in both directions — bug #627" {
 }
 
 test "scrollUpInRegion and advanceLine shift sixel image anchor_row — bug #434" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3256,7 +3329,8 @@ test "scrollUpInRegion and advanceLine shift sixel image anchor_row — bug #434
 }
 
 test "insertLines and deleteLines shift sixel anchors with their content — bug #588" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3286,7 +3360,8 @@ test "insertLines and deleteLines shift sixel anchors with their content — bug
 }
 
 test "region scroll does not shift sixel anchors outside scroll region — bug #492" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3338,7 +3413,8 @@ test "region scroll does not shift sixel anchors outside scroll region — bug #
 }
 
 test "Screen.resize evicts sixel images beyond new height — bug #435" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3359,7 +3435,8 @@ test "Screen.resize evicts sixel images beyond new height — bug #435" {
 }
 
 test "sixel registry wrapping keeps referenced images — bug #198" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3411,7 +3488,8 @@ test "sixel registry wrapping keeps referenced images — bug #198" {
 }
 
 test "last-resort eviction blanks the evicted image's markers — bug #593 follow-up" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3453,7 +3531,8 @@ test "last-resort eviction blanks the evicted image's markers — bug #593 follo
 }
 
 test "resize eviction blanks markers; alt markers blank too — bug #630" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3551,7 +3630,8 @@ test "resize eviction blanks markers; alt markers blank too — bug #630" {
 }
 
 test "sixel refcount tracks cell writes and erases — bug #225" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -3586,9 +3666,48 @@ test "sixel refcount tracks cell writes and erases — bug #225" {
     try testing.expectEqual(@as(usize, 0), screen.sixel_refcounts[1]);
 }
 
+test "Screen.init binds the grid eviction contexts to the final address — bug #636" {
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
+    defer screen.deinit();
+
+    // The callback context must point at this screen, not at the stack frame
+    // Screen.init used to build it by value (bug #636).
+    try testing.expect(screen.grid.on_line_evict != null);
+    try testing.expectEqual(@as(?*anyopaque, @ptrCast(&screen)), screen.grid.on_line_evict_ctx);
+
+    // Entering and leaving the alt screen swaps Grids by value; both sides must
+    // stay wired to this screen afterwards.
+    try screen.useAltScreen(true);
+    try testing.expectEqual(@as(?*anyopaque, @ptrCast(&screen)), screen.grid.on_line_evict_ctx);
+    if (screen.alt_grid) |*g| {
+        try testing.expectEqual(@as(?*anyopaque, @ptrCast(&screen)), g.on_line_evict_ctx);
+    }
+    try screen.useAltScreen(false);
+    try testing.expectEqual(@as(?*anyopaque, @ptrCast(&screen)), screen.grid.on_line_evict_ctx);
+
+    // The context must be usable, not merely equal: a real history eviction has
+    // to reach THIS screen and drop the evicted marker line's refcount.
+    screen.cell_size_known = true;
+    screen.cursor.x = 0;
+    screen.cursor.y = 0;
+    const dcs = try testing.allocator.dupe(u8, "\x1bPqX\x1b\\");
+    try screen.addSixelImage(dcs, 10, 20);
+    try testing.expectEqual(@as(usize, 1), screen.sixel_refcounts[0]);
+
+    // Push the marker line into scrollback, then evict it via the history
+    // limit — Grid.notifyEvict -> screenEvictCallback -> decrementLineRefs.
+    try screen.grid.scrollUp();
+    try testing.expectEqual(@as(usize, 1), screen.grid.historyLen());
+    screen.grid.setHistoryLimit(0);
+    try testing.expectEqual(@as(usize, 0), screen.grid.historyLen());
+    try testing.expectEqual(@as(usize, 0), screen.sixel_refcounts[0]);
+}
+
 test "scrollDown and reverseIndex work with empty history — bug #229" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 3);
     defer screen.deinit();
 
     screen.grid.setCell(0, 0, Cell.withChar('A'));
@@ -3611,7 +3730,8 @@ test "scrollDown and reverseIndex work with empty history — bug #229" {
 
 test "wide character 2-col wrap clears ghost character and combining mark across wrap — bug #235" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 3);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 3);
     defer screen.deinit();
 
     // Position cursor at x = 4 (width 5), write 'X', then write 2-col wide char '日'
@@ -3630,7 +3750,8 @@ test "wide character 2-col wrap clears ghost character and combining mark across
     try testing.expectEqual(@as(u21, 0x65E5), screen.grid.getCell(0, 1).char);
 
     // Now test combining mark attached at x=0 right after line wrap
-    var screen2 = try Screen.init(allocator, 3, 3);
+    var screen2: Screen = undefined;
+    try screen2.init(allocator, 3, 3);
     defer screen2.deinit();
     try screen2.writeChar('A');
     try screen2.writeChar('B');
@@ -3654,7 +3775,8 @@ test "wide character 2-col wrap clears ghost character and combining mark across
 
 test "hasSixelImages returns false when no Sixel images placed — bug #240" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 5);
     defer screen.deinit();
 
     try testing.expect(!screen.hasSixelImages());
@@ -3667,7 +3789,8 @@ test "hasSixelImages returns false when no Sixel images placed — bug #240" {
 
 test "sixel_refcounts resets to 0 on slot eviction — bug #253" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 5);
     defer screen.deinit();
 
     screen.cell_size_known = true;
@@ -3689,7 +3812,8 @@ test "sixel_refcounts resets to 0 on slot eviction — bug #253" {
 
 test "repeatLastChar clamps count to prevent DoS — bug #260" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 5);
     defer screen.deinit();
 
     // Write a character to set last_char
@@ -3706,7 +3830,8 @@ test "repeatLastChar clamps count to prevent DoS — bug #260" {
 
 test "repeatLastChar with zero count does nothing" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 5);
     defer screen.deinit();
 
     try screen.writeChar('A');
@@ -3721,7 +3846,8 @@ test "repeatLastChar with zero count does nothing" {
 
 test "useAltScreen releases alt-grid sixel refcounts — bug #291" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.cell_px_width = 10;
@@ -3747,7 +3873,8 @@ test "useAltScreen releases alt-grid sixel refcounts — bug #291" {
 
 test "useAltScreen frees the alt screen's sixel images — bug #298 ghosts" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.cell_px_width = 10;
@@ -3768,7 +3895,8 @@ test "useAltScreen frees the alt screen's sixel images — bug #298 ghosts" {
 
 test "insertChars releases refcounts of markers shifted off the right edge — bug #292" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
 
     // Seed an image in slot 0 with marker cells at (2,0) and (4,0).
@@ -3802,7 +3930,8 @@ test "insertChars releases refcounts of markers shifted off the right edge — b
 
 test "insert mode re-increments refcounts of markers it shifts — bug #513" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
 
     // Seed an image in slot 0 with marker cells at (0,0) and (2,0).
@@ -3841,7 +3970,8 @@ test "insert mode re-increments refcounts of markers it shifts — bug #513" {
 
 test "deleteChars releases refcounts of markers shifted off the left edge — bug #292" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
 
     // Seed an image in slot 0 with marker cells at (0,0) and (3,0).
@@ -3875,7 +4005,8 @@ test "deleteChars releases refcounts of markers shifted off the left edge — bu
 
 test "insertLines decrements discarded bottom line refcount exactly once — bug #278" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
 
     // Seed a sixel image in slot 0 with marker cells at (0,3) and (0,4).
@@ -3908,7 +4039,8 @@ test "insertLines decrements discarded bottom line refcount exactly once — bug
 
 test "deleteLines does not decrement preserved bottom line refcount — bug #279" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 5);
     defer screen.deinit();
 
     // Seed a sixel image in slot 0 with a single marker cell at (0,4).
@@ -3946,7 +4078,8 @@ fn expectSixelCountConsistent(screen: *const Screen) !void {
 
 test "active_sixel_count stays consistent across all lifecycle and OOM transitions" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 20, 10);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 20, 10);
     defer screen.deinit();
     screen.cell_size_known = true;
     try expectSixelCountConsistent(&screen);
@@ -4023,7 +4156,8 @@ test "active_sixel_count stays consistent across all lifecycle and OOM transitio
 
     // 6. placeSixelImage OOM errdefer rollback (bug #501)
     var failing = testing.FailingAllocator.init(allocator, .{ .fail_index = std.math.maxInt(usize) });
-    var oom_screen = try Screen.init(failing.allocator(), 10, 2);
+    var oom_screen: Screen = undefined;
+    try oom_screen.init(failing.allocator(), 10, 2);
     defer oom_screen.deinit();
     oom_screen.cell_size_known = true;
     oom_screen.cursor = .{ .x = 0, .y = 1 };
@@ -4037,7 +4171,8 @@ test "active_sixel_count stays consistent across all lifecycle and OOM transitio
 
 test "findSixelImageSlot falls back across slot collisions and eraseLine updates refcounts" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 4);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 4);
     defer screen.deinit();
 
     // Place id=1 in slot 5 (not preferred slot 1 % 64 == 1) and id=65 in slot 1 (occupying preferred slot 1).
@@ -4093,7 +4228,8 @@ test "findSixelImageSlot falls back across slot collisions and eraseLine updates
 
 test "O(H) region rotation handles non-zero start_index, dirty flags, and sixel refcounts" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 6, 8);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 6, 8);
     defer screen.deinit();
 
     // Scroll full screen 3 times so grid.start_index != 0 before region ops.
@@ -4176,7 +4312,8 @@ test "O(H) region rotation handles non-zero start_index, dirty flags, and sixel 
 }
 
 test "eraseLine mode 0 when cursor.x equals grid.width" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
 
     try screen.writeStr("123456789A");
@@ -4187,7 +4324,8 @@ test "eraseLine mode 0 when cursor.x equals grid.width" {
 }
 
 test "cursorBack steps back across soft-wrapped line boundaries" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     try screen.writeStr("1234567890"); // wraps: line 0 = 12345 (wrapped), line 1 = 67890 (cursor at (5,1))
@@ -4201,7 +4339,8 @@ test "cursorBack steps back across soft-wrapped line boundaries" {
 }
 
 test "eraseDisplay resets wrapped flag on erased lines" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     try screen.writeStr("1234567890");
@@ -4215,7 +4354,8 @@ test "eraseDisplay resets wrapped flag on erased lines" {
 }
 
 test "full-line ECH clears wrapped flag, partial ECH keeps it — bug #369" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     try screen.writeStr("1234567890"); // line 0 carries the wrapped flag
@@ -4234,7 +4374,8 @@ test "full-line ECH clears wrapped flag, partial ECH keeps it — bug #369" {
 }
 
 test "eraseChars saturating parameter does not overflow — bug #485" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
 
     try screen.writeStr("hello");
@@ -4249,7 +4390,8 @@ test "eraseChars saturating parameter does not overflow — bug #485" {
 }
 
 test "cursorDown and cursorUp clamp cursor.x when cursor.x equals grid.width" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     try screen.writeStr("12345"); // cursor.x = 5
@@ -4265,7 +4407,8 @@ test "cursorDown and cursorUp clamp cursor.x when cursor.x equals grid.width" {
 }
 
 test "CR and LF on full line set wrapped flag for seamless backward navigation" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     try screen.writeStr("12345"); // Fills line 0 (cursor.x = 5)
@@ -4285,7 +4428,8 @@ test "CR and LF on full line set wrapped flag for seamless backward navigation" 
 }
 
 test "cursorForward steps forward across soft-wrapped line boundaries" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     try screen.writeStr("1234567890"); // wraps: line 0 = 12345 (wrapped), line 1 = 67890
@@ -4300,7 +4444,8 @@ test "cursorForward steps forward across soft-wrapped line boundaries" {
 }
 
 test "region scroll shifts sixel anchors by full amount — bug #387" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
 
@@ -4323,7 +4468,8 @@ test "region scroll shifts sixel anchors by full amount — bug #387" {
 }
 
 test "forceReflow and resize preserve and clamp alt_cursor — bug #420" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.useAltScreen(true);
@@ -4344,7 +4490,8 @@ test "forceReflow and resize preserve and clamp alt_cursor — bug #420" {
 }
 
 test "eraseDisplay(3) clears scrollback history — bug #426" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     // Scroll up to create history
@@ -4357,7 +4504,8 @@ test "eraseDisplay(3) clears scrollback history — bug #426" {
 }
 
 test "resetHard cleans up alt_grid and copy_mode — bug #426" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     try screen.useAltScreen(true);
@@ -4371,7 +4519,8 @@ test "resetHard cleans up alt_grid and copy_mode — bug #426" {
 }
 
 test "variation-selector-always-wide option controls VS16 emoji width promotion" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
 
     // 1. When option is disabled (default):
@@ -4417,7 +4566,8 @@ test "variation-selector-always-wide option controls VS16 emoji width promotion"
 }
 
 test "variation-selector-always-wide wraps cleanly when emoji at end of line" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     char_width.setVariationSelectorAlwaysWide(true);
@@ -4447,7 +4597,8 @@ test "variation-selector-always-wide wraps cleanly when emoji at end of line" {
 }
 
 test "variation-selector-always-wide preserves sixel refcount on promotion wrap — bug #491" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     char_width.setVariationSelectorAlwaysWide(true);
@@ -4482,7 +4633,8 @@ test "variation-selector-always-wide preserves sixel refcount on promotion wrap 
 }
 
 test "variation-selector-always-wide preserves sixel refcount on auto-wrapped newline — bug #491" {
-    var screen = try Screen.init(testing.allocator, 5, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 5, 5);
     defer screen.deinit();
 
     char_width.setVariationSelectorAlwaysWide(true);
@@ -4516,7 +4668,8 @@ test "variation-selector-always-wide preserves sixel refcount on auto-wrapped ne
 }
 
 test "variation-selector-always-wide does not promote when VS16 cannot be stored (bug #445)" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
 
     char_width.setVariationSelectorAlwaysWide(true);
@@ -4540,7 +4693,8 @@ test "variation-selector-always-wide does not promote when VS16 cannot be stored
 }
 
 test "DECSTBM full-screen scroll region does not drop lines into scrollback — bug #451" {
-    var screen = try Screen.init(testing.allocator, 80, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 5);
     defer screen.deinit();
 
     // Full screen scroll region (0..4 on height 5) must resolve to null
@@ -4564,7 +4718,8 @@ test "DECSTBM full-screen scroll region does not drop lines into scrollback — 
 }
 
 test "eraseDisplay 0 clears surviving marker cells of straddling sixel image — bug #493" {
-    var screen = try Screen.init(testing.allocator, 10, 10);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 10);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.cell_px_width = 10;
@@ -4600,7 +4755,8 @@ test "eraseDisplay 0 clears surviving marker cells of straddling sixel image —
 }
 
 test "eraseDisplay 1 clears surviving marker cells of straddling sixel image — bug #493" {
-    var screen = try Screen.init(testing.allocator, 10, 10);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 10);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.cell_px_width = 10;
@@ -4636,7 +4792,8 @@ test "eraseDisplay 1 clears surviving marker cells of straddling sixel image —
 }
 
 test "placeSixelImage errdefer frees image bytes and rolls back markers on error — bug #501" {
-    var screen = try Screen.init(testing.allocator, 10, 2);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 2);
     defer screen.deinit();
     screen.cell_size_known = true;
     screen.cell_px_width = 10;

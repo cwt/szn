@@ -57,14 +57,17 @@ pub const Pane = struct {
     sixel_pending_hook: ?*const fn (ctx: ?*anyopaque, pane: *Pane) void = null,
     sixel_pending_ctx: ?*anyopaque = null,
 
-    pub fn init(allocator: std.mem.Allocator, id: u32, width: u32, height: u32) Error!Pane {
-        return Pane{
+    /// Initialize `self` in-place so the pane's screen registers its eviction
+    /// context against the pane's final address (bug #636).
+    pub fn init(self: *Pane, allocator: std.mem.Allocator, id: u32, width: u32, height: u32) Error!void {
+        self.* = .{
             .id = id,
-            .screen = try Screen.init(allocator, width, height),
+            .screen = undefined,
             .window = null,
             .title_cb = null,
             .title_ctx = null,
         };
+        try self.screen.init(allocator, width, height);
     }
 
     pub fn deinit(self: *Pane) void {
@@ -393,7 +396,7 @@ pub const Window = struct {
         @memcpy(self.name_buf[0..name_len], name[0..name_len]);
         self.name = self.name_buf[0..name_len];
         const pane = try allocator.create(Pane);
-        pane.* = Pane.init(allocator, 0, width, height) catch |err| {
+        pane.init(allocator, 0, width, height) catch |err| {
             allocator.destroy(pane);
             return err;
         };
@@ -511,7 +514,7 @@ pub const Window = struct {
         }
         const new_pane = try self.allocator.create(Pane);
         const pane_id = self.next_pane_id;
-        new_pane.* = Pane.init(self.allocator, pane_id, self.width, self.height) catch |err| {
+        new_pane.init(self.allocator, pane_id, self.width, self.height) catch |err| {
             self.allocator.destroy(new_pane);
             return err;
         };
@@ -640,14 +643,16 @@ fn windowTitleCallback(ctx: ?*anyopaque, title: []const u8) void {
 // ── Tests ──
 
 test "create pane" {
-    var pane = try Pane.init(testing.allocator, 0, 80, 24);
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 0, 80, 24);
     defer pane.deinit();
     try testing.expectEqual(@as(u32, 0), pane.id);
     try testing.expectEqual(@as(u32, 80), pane.screen.grid.width);
 }
 
 test "pane write string" {
-    var pane = try Pane.init(testing.allocator, 0, 80, 24);
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 0, 80, 24);
     defer pane.deinit();
     try pane.writeStr("hello");
     try testing.expectEqual(@as(u21, 'h'), pane.screen.grid.getCell(0, 0).char);
@@ -814,7 +819,8 @@ test "pane initial size matches window" {
 }
 
 test "pane pty deinit ownership" {
-    var pane = try Pane.init(testing.allocator, 1, 80, 24);
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 1, 80, 24);
     const argv = [_][]const u8{"true"};
     try pane.spawn(testing.allocator, &argv, null, 1024);
     try testing.expect(pane.pty != null);
@@ -822,7 +828,8 @@ test "pane pty deinit ownership" {
 }
 
 test "pane double deinit is safe" {
-    var pane = try Pane.init(testing.allocator, 1, 80, 24);
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 1, 80, 24);
     const argv = [_][]const u8{"true"};
     try pane.spawn(testing.allocator, &argv, null, 1024);
     pane.deinit(); // first deinit: closes pty, sets pty = null
@@ -1041,7 +1048,8 @@ test "Pane.saveGrid and restoreSavedGrid recycle saved_grid in-place — bug #36
 
 test "Pane.feedPty preserves dirty state on mid-loop EOF and respects budget" {
     const io_mod = @import("io.zig");
-    var pane = try Pane.init(testing.allocator, 1, 80, 24);
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 1, 80, 24);
     defer pane.deinit();
 
     var fds: [2]c_int = undefined;
@@ -1065,7 +1073,8 @@ test "Pane.feedPty preserves dirty state on mid-loop EOF and respects budget" {
 
 test "Pane.feedPty stops reading immediately when pending_sixel is buffered" {
     const io_mod = @import("io.zig");
-    var pane = try Pane.init(testing.allocator, 1, 80, 24);
+    var pane: Pane = undefined;
+    try pane.init(testing.allocator, 1, 80, 24);
     defer pane.deinit();
     pane.screen.cell_size_known = false;
 
@@ -1181,6 +1190,12 @@ test "Window.init binds inline name and pane back-pointers to final address — 
     try testing.expect(!window.name_dirty);
     try testing.expectEqual(&window, pane.window.?);
     try testing.expectEqual(@as(?*anyopaque, @ptrCast(&window)), pane.title_ctx);
+    // The pane's screen must register its eviction context against the pane's
+    // final address too, not a stack temporary (bug #636).
+    try testing.expectEqual(
+        @as(?*anyopaque, @ptrCast(&pane.screen)),
+        pane.screen.grid.on_line_evict_ctx,
+    );
 
     // Self-aliasing setName / setLastForegroundName / setTitle must be safe.
     window.setName(window.name);

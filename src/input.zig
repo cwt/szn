@@ -1140,7 +1140,8 @@ pub const InputParser = struct {
 };
 
 test "ground printable chars" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("Hello");
@@ -1153,7 +1154,8 @@ test "ground printable chars" {
 }
 
 test "CSI b REP repeat last char" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("A\x1b[3b");
@@ -1165,7 +1167,8 @@ test "CSI b REP repeat last char" {
 }
 
 test "newline via parser" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     // LF moves down only; cursor X is preserved.  'c' follows after 'b' on
@@ -1177,7 +1180,8 @@ test "newline via parser" {
 }
 
 test "carriage return" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("abcdefg\rX");
@@ -1185,7 +1189,8 @@ test "carriage return" {
 }
 
 test "tab character" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\t");
@@ -1193,7 +1198,8 @@ test "tab character" {
 }
 
 test "NEL (0x85) resets the column before moving down — bug #524" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1213,7 +1219,8 @@ test "NEL (0x85) resets the column before moving down — bug #524" {
 }
 
 test "ED/EL out-of-range parameters are ignored, not masked — bug #595" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1236,7 +1243,8 @@ test "ED/EL out-of-range parameters are ignored, not masked — bug #595" {
 }
 
 test "VT and FF act as LF — bug #594" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1249,7 +1257,8 @@ test "VT and FF act as LF — bug #594" {
 }
 
 test "stray C1 bytes are ignored, not escape introducers — bug #592" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1265,7 +1274,8 @@ test "stray C1 bytes are ignored, not escape introducers — bug #592" {
 }
 
 test "CBT (CSI Z) survives a zero tab_stop — bug #526" {
-    var screen = try Screen.init(testing.allocator, 20, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 20, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1278,7 +1288,8 @@ test "CBT (CSI Z) survives a zero tab_stop — bug #526" {
 }
 
 test "DECSET/DECRST 6 toggles origin mode — bug #523" {
-    var screen = try Screen.init(testing.allocator, 20, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 20, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1295,7 +1306,8 @@ test "DECSET/DECRST 6 toggles origin mode — bug #523" {
 }
 
 test "origin-mode CUP with a saturated row clamps instead of overflowing — bug #525" {
-    var screen = try Screen.init(testing.allocator, 20, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 20, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1308,7 +1320,8 @@ test "origin-mode CUP with a saturated row clamps instead of overflowing — bug
 }
 
 test "CUU cursor up" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 5;
     var parser = InputParser.init(&screen);
@@ -1317,7 +1330,8 @@ test "CUU cursor up" {
 }
 
 test "CUD cursor down" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 5;
     var parser = InputParser.init(&screen);
@@ -1326,7 +1340,8 @@ test "CUD cursor down" {
 }
 
 test "CUF cursor forward" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[5C");
@@ -1334,7 +1349,8 @@ test "CUF cursor forward" {
 }
 
 test "CUB cursor back" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 10;
     var parser = InputParser.init(&screen);
@@ -1343,7 +1359,8 @@ test "CUB cursor back" {
 }
 
 test "CUP cursor position" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[5;10H");
@@ -1352,7 +1369,8 @@ test "CUP cursor position" {
 }
 
 test "CHA cursor horizontal absolute" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[20G");
@@ -1360,7 +1378,8 @@ test "CHA cursor horizontal absolute" {
 }
 
 test "VPA vertical position absolute" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[15d");
@@ -1368,7 +1387,8 @@ test "VPA vertical position absolute" {
 }
 
 test "HVP horizontal vertical position" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[3;7f");
@@ -1377,7 +1397,8 @@ test "HVP horizontal vertical position" {
 }
 
 test "EL erase line" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("ABCDE");
@@ -1389,7 +1410,8 @@ test "EL erase line" {
 }
 
 test "ED erase display" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("ABCDE\n12345");
@@ -1400,7 +1422,8 @@ test "ED erase display" {
 }
 
 test "IL insert lines" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("line1\r\nline2\r\nline3");
@@ -1412,7 +1435,8 @@ test "IL insert lines" {
 }
 
 test "DL delete lines" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("line1\r\nline2\r\nline3");
@@ -1423,7 +1447,8 @@ test "DL delete lines" {
 }
 
 test "DCH delete chars" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("ABCDE");
@@ -1436,7 +1461,8 @@ test "DCH delete chars" {
 }
 
 test "ICH insert chars" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("ABDE");
@@ -1449,7 +1475,8 @@ test "ICH insert chars" {
 }
 
 test "SU scroll up" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("line1\r\nline2\r\nline3\r\nline4");
@@ -1458,7 +1485,8 @@ test "SU scroll up" {
 }
 
 test "SD scroll down" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("line1\nline2\nline3");
@@ -1469,7 +1497,8 @@ test "SD scroll down" {
 }
 
 test "DECSC DECRC save restore cursor" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[5;10H");
@@ -1487,7 +1516,8 @@ test "DECSC DECRC save restore cursor" {
 }
 
 test "CSI s and CSI u save restore cursor" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[5;10H");
@@ -1505,7 +1535,8 @@ test "CSI s and CSI u save restore cursor" {
 }
 
 test "IND index" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("line1\r\nline2");
@@ -1516,7 +1547,8 @@ test "IND index" {
 }
 
 test "RI reverse index" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("line1\r\nline2");
@@ -1528,7 +1560,8 @@ test "RI reverse index" {
 }
 
 test "RIS reset" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("hello");
@@ -1537,7 +1570,8 @@ test "RIS reset" {
 }
 
 test "SGR bold" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[1mX");
@@ -1545,7 +1579,8 @@ test "SGR bold" {
 }
 
 test "SGR colours indexed" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[31;42mA");
@@ -1555,7 +1590,8 @@ test "SGR colours indexed" {
 }
 
 test "SGR reset clears attributes" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[1;31mX\x1b[0mY");
@@ -1564,7 +1600,8 @@ test "SGR reset clears attributes" {
 }
 
 test "DECSTBM set scroll region" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[2;4r");
@@ -1583,7 +1620,8 @@ test "DECSTBM set scroll region" {
 }
 
 test "ECH erase chars" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("ABCDE");
@@ -1596,7 +1634,8 @@ test "ECH erase chars" {
 }
 
 test "multiple sequences" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[31mHello\x1b[32m World\x1b[0m!");
@@ -1606,7 +1645,8 @@ test "multiple sequences" {
 }
 
 test "CNL cursor next line" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 5;
     screen.cursor.y = 3;
@@ -1617,7 +1657,8 @@ test "CNL cursor next line" {
 }
 
 test "CPL cursor previous line" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 5;
     screen.cursor.y = 7;
@@ -1628,7 +1669,8 @@ test "CPL cursor previous line" {
 }
 
 test "default param (1) for cursor movement" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 5;
     var parser = InputParser.init(&screen);
@@ -1639,7 +1681,8 @@ test "default param (1) for cursor movement" {
 test "CSI param overflow saturates — bug #99" {
     // 12 consecutive digits would overflow u32 with plain multiply+add.
     // With *| and +|, the value should saturate at maxInt(u32).
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1651,7 +1694,8 @@ test "CSI param overflow saturates — bug #99" {
 }
 
 test "VPR vertical position relative" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 3;
     var parser = InputParser.init(&screen);
@@ -1660,7 +1704,8 @@ test "VPR vertical position relative" {
 }
 
 test "SGR 256-colour foreground" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[38;5;42mA");
@@ -1669,7 +1714,8 @@ test "SGR 256-colour foreground" {
 }
 
 test "SGR true colour foreground" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[38;2;255;128;0mA");
@@ -1678,7 +1724,8 @@ test "SGR true colour foreground" {
 }
 
 test "osc title ignored no crash" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1688,7 +1735,8 @@ test "osc title ignored no crash" {
 }
 
 test "stray ESC in OSC aborts string and next sequence still runs — bug #377" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1704,7 +1752,8 @@ test "stray ESC in OSC aborts string and next sequence still runs — bug #377" 
 }
 
 test "BS backspace moves cursor back" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("AB\x08");
@@ -1712,7 +1761,8 @@ test "BS backspace moves cursor back" {
 }
 
 test "control chars 0x00-0x06 ignored" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed(&[_]u8{ 0x00, 0x01, 0x02 });
@@ -1720,7 +1770,8 @@ test "control chars 0x00-0x06 ignored" {
 }
 
 test "scroll region mode cursor movement" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[2;4r");
@@ -1730,7 +1781,8 @@ test "scroll region mode cursor movement" {
 }
 
 test "SGR bold off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[1;22mX");
@@ -1738,7 +1790,8 @@ test "SGR bold off" {
 }
 
 test "SGR italic off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[3;23mX");
@@ -1746,7 +1799,8 @@ test "SGR italic off" {
 }
 
 test "SGR underline off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[4;24mX");
@@ -1754,7 +1808,8 @@ test "SGR underline off" {
 }
 
 test "SGR blink off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[5;25mX");
@@ -1762,7 +1817,8 @@ test "SGR blink off" {
 }
 
 test "SGR reverse off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[7;27mX");
@@ -1770,7 +1826,8 @@ test "SGR reverse off" {
 }
 
 test "SGR concealed off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[8;28mX");
@@ -1778,7 +1835,8 @@ test "SGR concealed off" {
 }
 
 test "SGR strikethrough off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[9;29mX");
@@ -1786,7 +1844,8 @@ test "SGR strikethrough off" {
 }
 
 test "SGR bright foreground colours" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[91mA");
@@ -1794,7 +1853,8 @@ test "SGR bright foreground colours" {
 }
 
 test "SGR bright background colours" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[100mA");
@@ -1802,7 +1862,8 @@ test "SGR bright background colours" {
 }
 
 test "SGR double underline" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[21mA");
@@ -1810,7 +1871,8 @@ test "SGR double underline" {
 }
 
 test "SGR subparameter double/curly underline" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -1832,7 +1894,8 @@ test "SGR subparameter double/curly underline" {
 }
 
 test "SGR reset fg default" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[31;39mA");
@@ -1840,7 +1903,8 @@ test "SGR reset fg default" {
 }
 
 test "SGR reset bg default" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[41;49mA");
@@ -1848,7 +1912,8 @@ test "SGR reset bg default" {
 }
 
 test "DECSET cursor keys application mode" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[?1h");
@@ -1858,7 +1923,8 @@ test "DECSET cursor keys application mode" {
 }
 
 test "DECSET cursor visibility" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[?25l");
@@ -1868,7 +1934,8 @@ test "DECSET cursor visibility" {
 }
 
 test "DECSET mouse modes" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[?1000h");
@@ -1884,7 +1951,8 @@ test "DECSET mouse modes" {
 }
 
 test "DECSET alt screen via 1049" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try screen.writeStr("normal");
@@ -1894,7 +1962,8 @@ test "DECSET alt screen via 1049" {
 }
 
 test "SM IRM insert mode" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[4h");
@@ -1904,7 +1973,8 @@ test "SM IRM insert mode" {
 }
 
 test "DECSET line wrap mode ?7" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try testing.expect(screen.mode.line_wrap);
@@ -1915,7 +1985,8 @@ test "DECSET line wrap mode ?7" {
 }
 
 test "multiple DECSET params" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[?1000;1002;1006h");
@@ -1925,7 +1996,8 @@ test "multiple DECSET params" {
 }
 
 test "OSC 52 clipboard ignored no crash" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1934,7 +2006,8 @@ test "OSC 52 clipboard ignored no crash" {
 }
 
 test "OSC 8 hyperlink is attached to subsequently printed cells" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1958,7 +2031,8 @@ test "OSC 8 hyperlink is attached to subsequently printed cells" {
 }
 
 test "OSC 8 named id is reused and URI updates" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1973,7 +2047,8 @@ test "OSC 8 named id is reused and URI updates" {
 }
 
 test "OSC 8 URI may contain semicolons" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1986,7 +2061,8 @@ test "OSC 8 URI may contain semicolons" {
 }
 
 test "malformed OSC 8 is ignored without crashing" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -1997,7 +2073,8 @@ test "malformed OSC 8 is ignored without crashing" {
 }
 
 test "OSC with ST terminator" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2006,7 +2083,8 @@ test "OSC with ST terminator" {
 }
 
 test "OSC with ST terminator invokes title callback" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2019,7 +2097,8 @@ test "OSC with ST terminator invokes title callback" {
 }
 
 test "OSC with BEL terminator still works" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2032,7 +2111,8 @@ test "OSC with BEL terminator still works" {
 }
 
 test "C1 control 8-bit CSI" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed(&[_]u8{ 0x9B, 0x33, 0x42 }); // 8-bit CSI 3 B
@@ -2040,7 +2120,8 @@ test "C1 control 8-bit CSI" {
 }
 
 test "UTF-8 multi-byte character parsing" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     // ❯ (U+276F) is a Dingbats ornament rendered width 1 by terminals
@@ -2070,7 +2151,8 @@ const TitleMock = struct {
 };
 
 test "OSC 2 window title parsing" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2084,7 +2166,8 @@ test "OSC 2 window title parsing" {
 }
 
 test "DCS string ignored" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed(&[_]u8{ 0x90, 0x61, 0x62, 0x9C }); // DCS "ab" ST
@@ -2092,7 +2175,8 @@ test "DCS string ignored" {
 }
 
 test "invalid CSI ignored" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[?z"); // invalid final byte
@@ -2100,7 +2184,8 @@ test "invalid CSI ignored" {
 }
 
 test "SGR 256-colour background" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[48;5;99mA");
@@ -2108,7 +2193,8 @@ test "SGR 256-colour background" {
 }
 
 test "SGR true colour background" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[48;2;10;20;30mA");
@@ -2117,7 +2203,8 @@ test "SGR true colour background" {
 }
 
 test "SGR bright fg colours" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[95mA");
@@ -2125,7 +2212,8 @@ test "SGR bright fg colours" {
 }
 
 test "CNL with default param 1" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 3;
     var parser = InputParser.init(&screen);
@@ -2135,7 +2223,8 @@ test "CNL with default param 1" {
 }
 
 test "CPL with default param 1" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.y = 3;
     var parser = InputParser.init(&screen);
@@ -2145,7 +2234,8 @@ test "CPL with default param 1" {
 }
 
 test "SGR dim on and off" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[2;22mX");
@@ -2153,7 +2243,8 @@ test "SGR dim on and off" {
 }
 
 test "ESC = and > (keypad mode) no crash" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b=\x1b>");
@@ -2161,7 +2252,8 @@ test "ESC = and > (keypad mode) no crash" {
 }
 
 test "newline at bottom of scroll region" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     try parser.feed("\x1b[2;4r");
@@ -2173,7 +2265,8 @@ test "newline at bottom of scroll region" {
 }
 
 test "cursorPosition honours origin mode" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     screen.setScrollRegion(1, 3);
     screen.setOriginMode(true);
@@ -2234,7 +2327,8 @@ test "DSR cursor position report" {
     defer pty.deinit();
     setRaw(pty.slave);
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     var parser = InputParser.init(&screen);
@@ -2257,7 +2351,8 @@ test "DSR cursor position report with cursor moved" {
     defer pty.deinit();
     setRaw(pty.slave);
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 5;
     screen.cursor.y = 3;
@@ -2276,7 +2371,8 @@ test "DSR cursor position report with cursor moved" {
 }
 
 test "3-byte ESC sequences are consumed and ignored without cursor side effects" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
 
@@ -2301,7 +2397,8 @@ test "3-byte ESC sequences are consumed and ignored without cursor side effects"
 // ─── Sixel tests ────────────────────────────────────────────────────────────
 
 test "sixel DCS ESC-backslash terminator stores image" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2338,7 +2435,8 @@ test "sixel DCS ESC-backslash terminator stores image" {
 }
 
 test "sixel DCS 8-bit ST (0x9C) terminator stores image" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2364,7 +2462,8 @@ test "sixel DCS 8-bit ST (0x9C) terminator stores image" {
 }
 
 test "sixel pixel height estimated from band count" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2389,7 +2488,8 @@ test "sixel pixel height estimated from band count" {
 }
 
 test "DECRQSS DCS sequence is discarded and not misrouted as sixel — bug #429" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2407,7 +2507,8 @@ test "DECRQSS DCS sequence is discarded and not misrouted as sixel — bug #429"
 }
 
 test "sixel pixel dimensions parsed from raster attributes" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2443,7 +2544,8 @@ test "sixel raster dimensions saturate instead of overflowing — bug #356" {
         InputParser.parseDigitRunSaturating("99999999999"),
     );
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2456,7 +2558,8 @@ test "sixel raster dimensions saturate instead of overflowing — bug #356" {
 }
 
 test "sixel cursor advances after image" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2472,7 +2575,8 @@ test "sixel cursor advances after image" {
 }
 
 test "sixel from dcs_param path (ESC P 0 ; 0 q ...)" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2491,7 +2595,8 @@ test "sixel from dcs_param path (ESC P 0 ; 0 q ...)" {
 }
 
 test "non-sixel DCS sequence is silently discarded" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2510,7 +2615,8 @@ test "non-sixel DCS sequence is silently discarded" {
 }
 
 test "sixel MAX_SIXEL_DATA cap transitions to discard and frees memory — bug #423" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2590,7 +2696,8 @@ test "DA1 (CSI c) responds with sixel capability" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2608,7 +2715,8 @@ test "DA2 (CSI > c) responds with secondary attributes" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2626,7 +2734,8 @@ test "DSR cursor position over pipe" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cursor.x = 3;
     screen.cursor.y = 7;
@@ -2646,7 +2755,8 @@ test "DECRQM responds with mode status" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2681,7 +2791,8 @@ test "kitty keyboard protocol and extkeys" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2719,7 +2830,8 @@ test "modifyOtherKeys huge level does not panic — bug #355" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2739,7 +2851,8 @@ test "XTSMGRAPHICS (CSI ? 2 ; 1 S) reports sixel supported" {
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2754,7 +2867,8 @@ test "XTSMGRAPHICS (CSI ? 2 ; 1 S) reports sixel supported" {
 }
 
 test "DCS sixel intermediate propagates append error" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2767,7 +2881,8 @@ test "DCS sixel intermediate propagates append error" {
 }
 
 test "XTSMGRAPHICS does not interfere with scroll-up (CSI S without ?)" {
-    var screen = try Screen.init(testing.allocator, 80, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 5);
     defer screen.deinit();
 
     // Fill rows so we can detect a scroll.
@@ -2784,7 +2899,8 @@ test "XTSMGRAPHICS does not interfere with scroll-up (CSI S without ?)" {
 }
 
 test "partial UTF-8 aborted by ESC — bug #114" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     var parser = InputParser.init(&screen);
@@ -2808,7 +2924,8 @@ test "partial UTF-8 aborted by ESC — bug #114" {
 }
 
 test "SOS/PM/APC with ESC backslash ST terminator — bug #131" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     var parser = InputParser.init(&screen);
@@ -2830,7 +2947,8 @@ test "CSI private marker after parameter digits is rejected — bug #138" {
 }
 
 test "DECSM 1000/1002/1003/1006 mouse modes set screen flags for inner app compatibility — bug #247" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     var parser = InputParser.init(&screen);
@@ -2859,7 +2977,8 @@ test "DECSM 1000/1002/1003/1006 mouse modes set screen flags for inner app compa
 }
 
 test "OSC buffer capped at 1 MiB to prevent OOM — bug #261" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
 
     var parser = InputParser.init(&screen);
@@ -2885,7 +3004,8 @@ test "OSC buffer capped at 1 MiB to prevent OOM — bug #261" {
 }
 
 test "C1 NEL moves down without swallowing next byte — bug #388" {
-    var screen = try Screen.init(testing.allocator, 10, 5);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 5);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2895,7 +3015,8 @@ test "C1 NEL moves down without swallowing next byte — bug #388" {
 }
 
 test "8-bit OSC (0x9D) collects until BEL — bug #388" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2907,7 +3028,8 @@ test "8-bit OSC (0x9D) collects until BEL — bug #388" {
 }
 
 test "ESC ESC backslash inside sixel payload still terminates — bug #388" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     screen.cell_size_known = true;
     var parser = InputParser.init(&screen);
@@ -2925,7 +3047,8 @@ test "ESC ESC backslash inside sixel payload still terminates — bug #388" {
 }
 
 test "SGR chain beyond 16 params applies trailing colour — bug #388" {
-    var screen = try Screen.init(testing.allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 10, 3);
     defer screen.deinit();
     // 18 bold toggles then an indexed colour: the old 16-slot cap dropped it.
     var params: [21]u32 = undefined;
@@ -2948,7 +3071,8 @@ test "XTSMGRAPHICS unknown Ps1 gets no reply — bug #388" {
     var p = try makePipePty();
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -2963,7 +3087,8 @@ test "XTSMGRAPHICS unknown Ps1 gets no reply — bug #388" {
 }
 
 test "CAN (0x18) and SUB (0x1A) abort pending escape, CSI, and OSC sequences — bug #388" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -3015,9 +3140,11 @@ test "advanceBatch matches byte-at-a-time advance — bug #478" {
         "\x1bPq#0;2;0;0;0#0~~\x1b\\after",
     };
     for (cases) |input| {
-        var s1 = try Screen.init(testing.allocator, 20, 4);
+        var s1: Screen = undefined;
+        try s1.init(testing.allocator, 20, 4);
         defer s1.deinit();
-        var s2 = try Screen.init(testing.allocator, 20, 4);
+        var s2: Screen = undefined;
+        try s2.init(testing.allocator, 20, 4);
         defer s2.deinit();
         var p1 = InputParser.init(&s1);
         defer p1.deinit();
@@ -3033,7 +3160,8 @@ test "advanceBatch matches byte-at-a-time advance — bug #478" {
 }
 
 test "InputParser.deinit uses screen.allocator internally without external allocator arg — bug #499" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     // Allocate into osc_buf and dcs_buf
@@ -3044,7 +3172,8 @@ test "InputParser.deinit uses screen.allocator internally without external alloc
 }
 
 test "ESC k window rename sequence invokes title callback — bug #563" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -3081,7 +3210,8 @@ test "OSC 10/11 queries reply with X11 16-bit RGB matching terminator — bug #5
     defer _ = c_sys.close(p.read_fd);
     defer p.pty.deinit();
 
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();
@@ -3120,7 +3250,8 @@ test "OSC 10/11 queries reply with X11 16-bit RGB matching terminator — bug #5
 }
 
 test "OSC 0/2 routes to title_cb while ESC k routes to rename_cb — bug #634" {
-    var screen = try Screen.init(testing.allocator, 80, 24);
+    var screen: Screen = undefined;
+    try screen.init(testing.allocator, 80, 24);
     defer screen.deinit();
     var parser = InputParser.init(&screen);
     defer parser.deinit();

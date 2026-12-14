@@ -249,11 +249,20 @@ pub const Display = struct {
                 // optional must not keep pointing at the torn-down screen
                 // (bug #367).
                 ms_ptr.* = null;
-                ms_ptr.* = try Screen.init(allocator, merged_w, merged_h);
+                // Initialize in place inside the optional's slot so the grid
+                // eviction context binds to the slot's real address (bug #636);
+                // a by-value init would leave it pointing at a dead frame. The
+                // placeholder fields are overwritten by init itself.
+                ms_ptr.* = .{ .allocator = allocator, .grid = undefined };
+                ms_ptr.*.?.init(allocator, merged_w, merged_h) catch |err| {
+                    // Never leave a half-built screen in the slot (bug #367).
+                    ms_ptr.* = null;
+                    return err;
+                };
             }
             merged_screen = &(ms_ptr.*.?);
         } else {
-            local_merged_screen = try Screen.init(allocator, merged_w, merged_h);
+            try local_merged_screen.init(allocator, merged_w, merged_h);
         }
         // force_clear must be honoured for ANY pane, not just the active one.
         // A non-active pane that triggers eraseDisplay/resetHard would otherwise
@@ -1347,7 +1356,8 @@ pub const Display = struct {
 
 test "renderContent double and curly underline" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 2);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 2);
     defer screen.deinit();
 
     // Set first cell to double underline, second to curly underline
@@ -1381,7 +1391,8 @@ test "renderContent double and curly underline" {
 
 test "renderContent emits OSC 8 open and close around linked cells" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 10, 2);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 2);
     defer screen.deinit();
 
     const id = try screen.hyperlinks.put("https://example.com/a", "id=a");
@@ -1502,7 +1513,8 @@ test "remapLink namespaces ids per pane so anonymous links cannot collide — bu
 
 test "renderContent delta SGR emissions emit 39 and 49 default resets" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 1);
     defer screen.deinit();
 
     // Cell 0: colored bg/fg
@@ -1537,7 +1549,8 @@ test "renderContent delta SGR emissions emit 39 and 49 default resets" {
 
 test "renderContent all attributes + RGB colours — no SGR buffer overflow — bug #164" {
     const allocator = std.testing.allocator;
-    var screen = try Screen.init(allocator, 5, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 1);
     defer screen.deinit();
 
     screen.grid.setCell(0, 0, Cell.withChar('A'));
@@ -2200,7 +2213,8 @@ test "sixel rendering with scrolling" {
 
     // Render it!
     // Since the top of the image went off-screen, renderAll should clear attr.sixel
-    var merged = try Screen.init(allocator, 80, 23);
+    var merged: Screen = undefined;
+    try merged.init(allocator, 80, 23);
     defer merged.deinit();
 
     const Node = @import("../layout.zig").Node;
@@ -2248,7 +2262,7 @@ test "renderStatusBar with search_prefix prompt — bug #226" {
 
 test "isBorderActiveAt uses pre-calculated active_bound — bug #241" {
     const pane1 = try std.testing.allocator.create(Pane);
-    pane1.* = try Pane.init(std.testing.allocator, 1, 40, 24);
+    try pane1.init(std.testing.allocator, 1, 40, 24);
     defer {
         pane1.deinit();
         std.testing.allocator.destroy(pane1);
@@ -2479,7 +2493,8 @@ test "renderContent zero-width combining char does not advance cur_cx" {
 
     // Place a combining mark (Thai vowel SARA I, U+0E35) as a standalone cell at col 2.
     // This simulates a grid cell whose base character has width 0.
-    var screen = try Screen.init(allocator, 5, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 5, 1);
     defer screen.deinit();
     screen.grid.setCell(0, 0, Cell.withChar('A'));
     var cc = Cell.withChar(0x0E35);
@@ -2515,7 +2530,8 @@ test "render lookahead does not bump cursor for width-1 + padding without VS16 (
         .capture_allocator = allocator,
     };
 
-    var screen = try Screen.init(allocator, 6, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 6, 1);
     defer screen.deinit();
 
     // Stale pair: width-1 char at col 0 with a padding cell at col 1 and no
@@ -2576,7 +2592,8 @@ test "renderContent emits precomputed indexed/attr SGR — bug #480" {
         .capture_allocator = allocator,
     };
 
-    var screen = try Screen.init(allocator, 3, 2);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 3, 2);
     defer screen.deinit();
 
     var cell = Cell.withChar('A');
@@ -2614,7 +2631,8 @@ test "renderContent skips clean rows — bug #481" {
         .last_sy = &last_sy,
     };
 
-    var screen = try Screen.init(allocator, 4, 3);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 4, 3);
     defer screen.deinit();
 
     screen.grid.setCell(0, 0, Cell.withChar('A'));
@@ -2709,7 +2727,8 @@ test "renderContent batches blank runs — bug #483" {
         .last_sy = &last_sy,
     };
 
-    var screen = try Screen.init(allocator, 12, 2);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 12, 2);
     defer screen.deinit();
 
     // Blank screen: every cell differs from the invalidated baseline and must
@@ -2750,7 +2769,8 @@ test "renderContent renders bottom row when screen height equals display.sy — 
         .capture_allocator = allocator,
     };
 
-    var screen = try Screen.init(allocator, 10, 3);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 10, 3);
     defer screen.deinit();
 
     // Place character 'Z' on row 2 (bottom row when sy = 3)
@@ -2783,7 +2803,8 @@ test "renderContent re-emits preceding cell when SARA AM is deleted" {
         .last_sy = &last_sy,
     };
 
-    var screen = try Screen.init(allocator, 4, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 4, 1);
     defer screen.deinit();
 
     // Frame 1: col 0 has 'ก' (0x0E01), col 1 has 'ำ' (0x0E33 SARA AM)
@@ -2828,7 +2849,8 @@ test "renderContent re-emits SARA AM when preceding consonant changes" {
         .last_sy = &last_sy,
     };
 
-    var screen = try Screen.init(allocator, 4, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 4, 1);
     defer screen.deinit();
 
     // Frame 1: col 0 has 'ก' (0x0E01), col 1 has 'ำ' (0x0E33 SARA AM)
@@ -2872,7 +2894,8 @@ test "renderContent re-emits preceding cell when Lao SARA AM is deleted" {
         .last_sy = &last_sy,
     };
 
-    var screen = try Screen.init(allocator, 4, 1);
+    var screen: Screen = undefined;
+    try screen.init(allocator, 4, 1);
     defer screen.deinit();
 
     // Frame 1: col 0 has Lao KO (0x0E81), col 1 has Lao SARA AM (0x0EB3)

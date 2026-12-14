@@ -613,7 +613,8 @@ const CopyModeEnterCtx = struct {
     fn counters(self: @This(), backing: std.mem.Allocator) !CounterResult {
         var ca = CountingAllocator.init(backing);
         const alloc = ca.allocator();
-        var pane = try Pane.init(alloc, 1, self.width, self.height);
+        var pane: Pane = undefined;
+        try pane.init(alloc, 1, self.width, self.height);
         defer pane.deinit();
         try populateUnwrappedPane(&pane, self.history_lines);
         ca.resetStatsKeepLive();
@@ -824,7 +825,8 @@ const VtUtf8Ctx = struct {
     payload: []const u8,
 
     fn timed(self: @This(), alloc: std.mem.Allocator) !u64 {
-        var scr = try Screen.init(alloc, 120, 40);
+        var scr: Screen = undefined;
+        try scr.init(alloc, 120, 40);
         defer scr.deinit();
         var parser = InputParser.init(&scr);
         defer parser.deinit();
@@ -838,7 +840,8 @@ const VtUtf8Ctx = struct {
     fn counters(self: @This(), backing: std.mem.Allocator) !CounterResult {
         var ca = CountingAllocator.init(backing);
         const alloc = ca.allocator();
-        var scr = try Screen.init(alloc, 120, 40);
+        var scr: Screen = undefined;
+        try scr.init(alloc, 120, 40);
         defer scr.deinit();
         var parser = InputParser.init(&scr);
         defer parser.deinit();
@@ -874,7 +877,8 @@ const VtCsiKCtx = struct {
     fn counters(self: @This(), backing: std.mem.Allocator) !CounterResult {
         var ca = CountingAllocator.init(backing);
         const alloc = ca.allocator();
-        var scr = try Screen.init(alloc, 200, 40);
+        var scr: Screen = undefined;
+        try scr.init(alloc, 200, 40);
         defer scr.deinit();
         ca.resetStatsKeepLive();
         var i: usize = 0;
@@ -1276,7 +1280,8 @@ const RegionScrollCtx = struct {
 
     fn counters(self: @This(), backing: std.mem.Allocator) !CounterResult {
         var ca = CountingAllocator.init(backing);
-        var scr = try Screen.init(ca.allocator(), 80, self.height);
+        var scr: Screen = undefined;
+        try scr.init(ca.allocator(), 80, self.height);
         defer scr.deinit();
         scr.setScrollRegion(1, self.height - 2);
         scr.cursorPosition(0, 1);
@@ -1529,7 +1534,8 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (shouldRun(cfg, "copy_mode_enter_noop")) {
-        var pane = try Pane.init(alloc, 1, 120, 40);
+        var pane: Pane = undefined;
+        try pane.init(alloc, 1, 120, 40);
         defer pane.deinit();
         try populateUnwrappedPane(&pane, 2000);
         const ctx = CopyModeEnterCtx{ .pane = &pane, .history_lines = 2000, .width = 120, .height = 40 };
@@ -1601,7 +1607,8 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (shouldRun(cfg, "vt_csi_k_clear")) {
-        var scr = try Screen.init(alloc, 200, 40);
+        var scr: Screen = undefined;
+        try scr.init(alloc, 200, 40);
         defer scr.deinit();
         const sizes = [_]usize{ 25000, 50000, 100000 };
         for (sizes) |ops| {
@@ -1635,7 +1642,8 @@ pub fn main(init: std.process.Init) !void {
     if (shouldRun(cfg, "screen_region_scroll")) {
         const sizes = [_]u32{ 100, 400, 1600, 4000 };
         for (sizes) |h| {
-            var scr = try Screen.init(alloc, 80, h);
+            var scr: Screen = undefined;
+            try scr.init(alloc, 80, h);
             defer scr.deinit();
             scr.setScrollRegion(1, h - 2);
             scr.cursorPosition(0, 1);

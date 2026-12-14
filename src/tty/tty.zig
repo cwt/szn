@@ -839,7 +839,8 @@ test "draw line skips leading spaces" {
     var buf: [256]u8 = undefined;
     var term = Term.init(Writer.fixed(&buf), 80, 24);
 
-    var s = try screen.Screen.init(testing.allocator, 80, 24);
+    var s: screen.Screen = undefined;
+    try s.init(testing.allocator, 80, 24);
     defer s.deinit();
     try s.writeStr("Hello");
 
@@ -853,7 +854,8 @@ test "draw line clears trailing spaces" {
     var buf: [512]u8 = undefined;
     var term = Term.init(Writer.fixed(&buf), 80, 24);
 
-    var s = try screen.Screen.init(testing.allocator, 80, 24);
+    var s: screen.Screen = undefined;
+    try s.init(testing.allocator, 80, 24);
     defer s.deinit();
     try s.writeStr("Hello");
 
@@ -881,7 +883,8 @@ test "drawLine handles invalidated cursor without panic — bug #83" {
     var buf: [512]u8 = undefined;
     var term = Term.init(Writer.fixed(&buf), 80, 24);
 
-    var s = try screen.Screen.init(testing.allocator, 80, 24);
+    var s: screen.Screen = undefined;
+    try s.init(testing.allocator, 80, 24);
     defer s.deinit();
     try s.writeStr("Hello");
 
@@ -1073,7 +1076,8 @@ test "draw screen draws all lines" {
     var buf: [1024]u8 = undefined;
     var term = Term.init(Writer.fixed(&buf), 5, 3);
 
-    var s = try screen.Screen.init(testing.allocator, 5, 3);
+    var s: screen.Screen = undefined;
+    try s.init(testing.allocator, 5, 3);
     defer s.deinit();
     try s.writeStr("AB");
     try s.writeStr("\r\n");
@@ -1100,7 +1104,8 @@ test "drawLine clearToEOL skips the padding cell of a promoted VS16 pair (bug #4
     char_width.setVariationSelectorAlwaysWide(true);
     defer char_width.setVariationSelectorAlwaysWide(false);
 
-    var s = try screen.Screen.init(testing.allocator, 6, 2);
+    var s: screen.Screen = undefined;
+    try s.init(testing.allocator, 6, 2);
     defer s.deinit();
 
     try s.writeStr("ab");

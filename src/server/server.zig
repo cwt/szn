@@ -5195,7 +5195,8 @@ test "handlePtyEvent stale event does not evict recycled fd's new owner — bug 
 
     // A stale snapshot event names a dead dummy pane as udata for the same
     // fd number (recycled). Handling it must leave the live registration.
-    var dummy_pane = try Pane.init(testing.allocator, 999, 80, 24);
+    var dummy_pane: Pane = undefined;
+    try dummy_pane.init(testing.allocator, 999, 80, 24);
     defer dummy_pane.deinit();
     const ev = loop_mod.PollEvent{
         .fd = fds[1],
@@ -5211,7 +5212,8 @@ test "handlePtyEvent ignores event with stale pane pointer" {
     var server = try Server.init(testing.allocator);
     defer server.deinit();
 
-    var dummy_pane = try Pane.init(testing.allocator, 999, 80, 24);
+    var dummy_pane: Pane = undefined;
+    try dummy_pane.init(testing.allocator, 999, 80, 24);
     defer dummy_pane.deinit();
 
     const ev = @import("loop.zig").PollEvent{
@@ -6673,7 +6675,8 @@ test "invalidateClientDiff clears the baseline via the poison path — bug #586"
     // the cell and leave the stale glyph on the terminal forever.)
     var capture_buf: std.ArrayList(u8) = .empty;
     defer capture_buf.deinit(testing.allocator);
-    var screen = try @import("../screen.zig").Screen.init(testing.allocator, 1, 1);
+    var screen: @import("../screen.zig").Screen = undefined;
+    try screen.init(testing.allocator, 1, 1);
     defer screen.deinit();
     const display = render.Display{
         .fd = -1,

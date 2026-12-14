@@ -497,7 +497,7 @@ fn cmdJoinPane(server: *Server, args: []const []const u8) CmdResult {
             undoSplit(dst_win, server.allocator, dummy_pane);
             return .err;
         };
-        dummy.* = Pane.init(a, 9999, 1, 1) catch {
+        dummy.init(a, 9999, 1, 1) catch {
             a.destroy(dummy);
             undoSplit(dst_win, server.allocator, dummy_pane);
             return .err;

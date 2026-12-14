@@ -152,7 +152,7 @@ pub const Layout = struct {
         }
 
         const new_pane = try a.create(Pane);
-        new_pane.* = Pane.init(a, 0, child_w2, child_h2) catch |err| {
+        new_pane.init(a, 0, child_w2, child_h2) catch |err| {
             a.destroy(new_pane);
             return err;
         };
@@ -439,7 +439,7 @@ pub const Layout = struct {
 
 fn createTestPane(allocator: std.mem.Allocator, id: u32) window.Error!*Pane {
     const pane = try allocator.create(Pane);
-    pane.* = try Pane.init(allocator, id, 80, 24);
+    try pane.init(allocator, id, 80, 24);
     return pane;
 }
 
