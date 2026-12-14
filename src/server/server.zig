@@ -158,7 +158,7 @@ pub const Server = struct {
     next_session_id: u32 = 1,
     listener_fd: ?i32 = null,
     client_fds: std.ArrayList(i32) = .empty,
-    client_readers: std.AutoHashMap(i32, *MessageReader),
+    client_readers: std.AutoHashMapUnmanaged(i32, *MessageReader),
     input_reader: @import("../tty/tty_key.zig").InputReader = .{},
     dispatcher: @import("../key_binding.zig").KeyDispatcher,
     stdin_fd: ?i32 = null,
@@ -354,7 +354,7 @@ pub const Server = struct {
 
         return Server{
             .allocator = allocator,
-            .client_readers = std.AutoHashMap(i32, *MessageReader).init(allocator),
+            .client_readers = .empty,
             .dispatcher = dispatcher,
             .global_options = global_options,
             .global_window_options = global_window_options,
@@ -412,7 +412,7 @@ pub const Server = struct {
         while (reader_it.next()) |r| {
             self.allocator.destroy(r.*);
         }
-        self.client_readers.deinit();
+        self.client_readers.deinit(self.allocator);
         self.dispatcher.deinit();
         self.global_options.deinit();
         self.global_window_options.deinit();
@@ -2979,7 +2979,7 @@ pub const Server = struct {
         const reader = try self.allocator.create(MessageReader);
         errdefer self.allocator.destroy(reader);
         reader.* = .{};
-        try self.client_readers.put(fd, reader);
+        try self.client_readers.put(self.allocator, fd, reader);
         errdefer _ = self.client_readers.remove(fd);
         try self.loop.addFd(self.allocator, fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
     }
@@ -5415,7 +5415,7 @@ test "handleClient tolerates EAGAIN on non-blocking fd — bug #373" {
     // destroys entries left in client_readers).
     const reader = try testing.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(fds[0], reader);
+    try server.client_readers.put(server.allocator, fds[0], reader);
 
     // With the bug this returned error.ReadFailed and run() disconnected
     // the client; it must be a benign no-op.
@@ -5918,7 +5918,7 @@ test "multiple display clients attached simultaneously" {
     // Set up message readers for both
     const reader_a = try testing.allocator.create(MessageReader);
     reader_a.* = .{};
-    try server.client_readers.put(server_a, reader_a);
+    try server.client_readers.put(server.allocator, server_a, reader_a);
     try server.client_fds.append(server.allocator, server_a);
     defer {
         if (server.client_readers.fetchRemove(server_a)) |entry| {
@@ -5928,7 +5928,7 @@ test "multiple display clients attached simultaneously" {
 
     const reader_b = try testing.allocator.create(MessageReader);
     reader_b.* = .{};
-    try server.client_readers.put(server_b, reader_b);
+    try server.client_readers.put(server.allocator, server_b, reader_b);
     try server.client_fds.append(server.allocator, server_b);
     defer {
         if (server.client_readers.fetchRemove(server_b)) |entry| {
@@ -6601,7 +6601,7 @@ test "server handleClient handles unknown message types gracefully" {
 
     const reader = try testing.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(server_fd, reader);
+    try server.client_readers.put(server.allocator, server_fd, reader);
     try server.client_fds.append(server.allocator, server_fd);
     defer {
         if (server.client_readers.fetchRemove(server_fd)) |entry| {
@@ -6631,7 +6631,7 @@ test "handleClient .redraw resets display client diff state for a full repaint �
 
     const reader = try testing.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(server_fd, reader);
+    try server.client_readers.put(server.allocator, server_fd, reader);
     try server.client_fds.append(server.allocator, server_fd);
     try server.loop.addFd(server.allocator, server_fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
     defer {
@@ -7134,7 +7134,7 @@ test "handleClient detach does not use-after-free MessageReader — bug #428" {
 
     const reader = try server.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(server_fd, reader);
+    try server.client_readers.put(server.allocator, server_fd, reader);
     try server.client_fds.append(server.allocator, server_fd);
     try server.loop.addFd(server.allocator, server_fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
     _ = try server.addDisplayClient(.{ .fd = server_fd });
@@ -7162,7 +7162,7 @@ test "handleClient stdin_data keybinding detach (C-b d) does not use-after-free 
 
     const reader = try server.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(server_fd, reader);
+    try server.client_readers.put(server.allocator, server_fd, reader);
     try server.client_fds.append(server.allocator, server_fd);
     try server.loop.addFd(server.allocator, server_fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
     _ = try server.addDisplayClient(.{ .fd = server_fd });
@@ -7191,7 +7191,7 @@ test "handleClient .command early returns if client removed mid-dispatch — bug
 
     const reader = try server.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(server_fd, reader);
+    try server.client_readers.put(server.allocator, server_fd, reader);
     try server.client_fds.append(server.allocator, server_fd);
     try server.loop.addFd(server.allocator, server_fd, @as(i16, @intCast(std.posix.POLL.IN)), null);
     _ = try server.addDisplayClient(.{ .fd = server_fd });
@@ -7226,7 +7226,7 @@ test "cell_size wire message clamps dimensions and ignores zeroes — bug #496" 
 
     const reader = try server.allocator.create(MessageReader);
     reader.* = .{};
-    try server.client_readers.put(server_fd, reader);
+    try server.client_readers.put(server.allocator, server_fd, reader);
     try server.client_fds.append(server.allocator, server_fd);
     defer {
         if (server.client_readers.fetchRemove(server_fd)) |entry| {
@@ -7803,7 +7803,7 @@ test "term_colours packet updates DisplayClient and answers pane OSC 10/11 — b
     // Server owns fds1[0] via client_fds and reader1 via client_readers.
     const reader1 = try testing.allocator.create(MessageReader);
     reader1.* = .{};
-    try server.client_readers.put(fds1[0], reader1);
+    try server.client_readers.put(server.allocator, fds1[0], reader1);
     try server.client_fds.append(testing.allocator, fds1[0]);
     const dc1 = try server.addDisplayClient(.{ .fd = fds1[0] });
 

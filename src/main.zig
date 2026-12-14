@@ -1647,7 +1647,7 @@ fn attachTestSocketClient(allocator: std.mem.Allocator, server: *Server) ![2]i32
     const reader = try allocator.create(MessageReader);
     errdefer allocator.destroy(reader);
     reader.* = .{};
-    try server.client_readers.put(fds[0], reader);
+    try server.client_readers.put(server.allocator, fds[0], reader);
     try server.loop.addFd(allocator, fds[0], @as(i16, @intCast(std.posix.POLL.IN)), null);
     return fds;
 }
