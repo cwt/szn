@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           szn
-Version:        0.14.1
+Version:        0.14.2
 Release:        1%{?dist}
 Summary:        Modern terminal multiplexer rewritten in Zig
 
@@ -56,6 +56,9 @@ XDG_RUNTIME_DIR=$(mktemp -d) %zig_test
 %{_bindir}/szn
 
 %changelog
+* Mon Dec 14 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.2-1
+- Release v0.14.2: initialize Window in-place to eliminate dangling stack pointers in Window.init (fixes Fedora 45 Copr %check failure on v0.14.1) and make inline string setters alias-safe (#635)
+
 * Sun Dec 13 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.1-1
 - Release v0.14.1: tmux-parity status-bar window-list overflow scrolling (< / > markers, active-tab focus, clipped click ranges) and OSC 0/2 pane_title vs ESC k window_name separation (#634)
 

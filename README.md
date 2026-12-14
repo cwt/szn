@@ -165,7 +165,7 @@ szn is designed to be lean:
 - **Startup (cold):** ~6.6 ms (`tmux`: ~7.4 ms; 1.12× faster on x86-64 Linux).
 - **Memory:** ~2.4 MB RSS idle — `szn` uses ~2,384 kB vs `tmux`'s ~4,292 kB (-44.5%), and ~3,072 kB vs ~4,456 kB (-31.1%) across 5 windows / 50 panes.
 - **Session create/destroy:** ~7.4 ms (`tmux`: ~9.6 ms; 1.30× faster).
-- **Binary size:** 1,101,184 bytes stripped (~1,075 KB, x86-64 Linux) with Zig 0.17.1.
+- **Binary size:** 1,100,576 bytes stripped (~1,075 KB, x86-64 Linux) with Zig 0.17.1.
 
 Hyperfine-based macrobenchmarks are included at [`bench.sh`](bench.sh) and [`tools/bench_throughput.sh`](tools/bench_throughput.sh), alongside an algorithmic microbenchmark suite via `zig build bench` ([`tools/bench_algo.zig`](tools/bench_algo.zig)).
 
