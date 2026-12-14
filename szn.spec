@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           szn
-Version:        0.14.2
+Version:        0.14.3
 Release:        1%{?dist}
 Summary:        Modern terminal multiplexer rewritten in Zig
 
@@ -56,6 +56,9 @@ XDG_RUNTIME_DIR=$(mktemp -d) %zig_test
 %{_bindir}/szn
 
 %changelog
+* Mon Dec 14 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.3-1
+- Release v0.14.3: in-place Screen.init/Pane.init eliminating the dangling grid eviction context (#636) and restoreSavedGrid eviction rebind (#637); full closed-bug re-audit residuals — Grid.scrollUp OOM leak/premature evict notify (#638), catch{} logging restoration (#639), CmdEntry dispatch exception documented (#640); detach write loop (#641), AutoHashMapUnmanaged conversion (#642), layout depth cap (#643)
+
 * Mon Dec 14 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.2-1
 - Release v0.14.2: initialize Window in-place to eliminate dangling stack pointers in Window.init (fixes Fedora 45 Copr %check failure on v0.14.1) and make inline string setters alias-safe (#635)
 
