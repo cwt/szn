@@ -985,7 +985,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
     // tcflush/enterAltScreen so the reply isn't discarded, and filtered out of
     // stdin so it never leaks to the pane as keystrokes.
     var osc_filter = OscColourFilter{};
-    out_buf.appendSlice(allocator, "\x1b]10;?\x1b\\\x1b]11;?\x1b\\") catch {};
+    out_buf.appendSlice(allocator, "\x1b]10;?\x1b\\\x1b]11;?\x1b\\") catch |err| std.log.warn("OSC 10/11 query queue failed: {any}", .{err});
     _ = flushStdout(allocator, stdout_fd, &out_buf);
     osc_filter.start(currentMillis());
 
@@ -1321,7 +1321,7 @@ fn runInteractiveClient(allocator: std.mem.Allocator) Error!void {
                         // Ask the terminal for its pixel size; consume the
                         // (possibly late) reply in the stdin handler so it can't
                         // leak to the pane as a keystroke (bug #298).
-                        out_buf.appendSlice(allocator, "\x1b[14t") catch {};
+                        out_buf.appendSlice(allocator, "\x1b[14t") catch |err| std.log.warn("cell-size request queue failed: {any}", .{err});
                         _ = flushStdout(allocator, stdout_fd, &out_buf);
                         awaiting_cell_size = true;
                         awaiting_cell_size_since_ms = currentMillis();

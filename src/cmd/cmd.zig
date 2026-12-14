@@ -55,15 +55,15 @@ fn cmdNewSession(server: *Server, args: []const []const u8) CmdResult {
     }
     const session = server.newSession(name, 80, 24) catch return .err;
     const window = session.active_window orelse {
-        server.killSession(session.name) catch {};
+        server.killSession(session.name) catch |err| std.log.warn("new-session cleanup killSession failed: {any}", .{err});
         return .err;
     };
     const pane = window.active_pane orelse {
-        server.killSession(session.name) catch {};
+        server.killSession(session.name) catch |err| std.log.warn("new-session cleanup killSession failed: {any}", .{err});
         return .err;
     };
     server.setupPane(session, pane, null) catch {
-        server.killSession(session.name) catch {};
+        server.killSession(session.name) catch |err| std.log.warn("new-session cleanup killSession failed: {any}", .{err});
         return .err;
     };
     if (server.sessions.items.len > 1) {
@@ -1194,11 +1194,11 @@ fn setOptionInternal(server: *Server, args: []const []const u8, default_window: 
                 if (server_scoped and (server.activeSession() == null or session != server.activeSession().?)) continue;
                 if (is_window) {
                     for (session.windows.items) |window| {
-                        window.options.unset(option_name) catch {};
+                        window.options.unset(option_name) catch |err| std.log.warn("unset window option {s} failed: {any}", .{ option_name, err });
                     }
-                    session.window_options.unset(option_name) catch {};
+                    session.window_options.unset(option_name) catch |err| std.log.warn("unset window option {s} failed: {any}", .{ option_name, err });
                 } else {
-                    session.options.unset(option_name) catch {};
+                    session.options.unset(option_name) catch |err| std.log.warn("unset option {s} failed: {any}", .{ option_name, err });
                 }
             }
         }

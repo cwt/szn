@@ -4181,11 +4181,11 @@ pub const Server = struct {
                             if (server_scoped and (self.activeSession() == null or session != self.activeSession().?)) continue;
                             if (is_window) {
                                 for (session.windows.items) |window| {
-                                    window.options.unset(s.option) catch {};
+                                    window.options.unset(s.option) catch |err| std.log.warn("unset option {s} failed: {any}", .{ s.option, err });
                                 }
-                                session.window_options.unset(s.option) catch {};
+                                session.window_options.unset(s.option) catch |err| std.log.warn("unset option {s} failed: {any}", .{ s.option, err });
                             } else {
-                                session.options.unset(s.option) catch {};
+                                session.options.unset(s.option) catch |err| std.log.warn("unset option {s} failed: {any}", .{ s.option, err });
                             }
                         }
                     } else {
@@ -4222,11 +4222,11 @@ pub const Server = struct {
                             if (server_scoped and (self.activeSession() == null or session != self.activeSession().?)) continue;
                             if (is_window) {
                                 for (session.windows.items) |window| {
-                                    window.options.set(s.option, s.value) catch {};
+                                    window.options.set(s.option, s.value) catch |err| std.log.warn("set option {s} failed: {any}", .{ s.option, err });
                                 }
-                                session.window_options.set(s.option, s.value) catch {};
+                                session.window_options.set(s.option, s.value) catch |err| std.log.warn("set option {s} failed: {any}", .{ s.option, err });
                             } else {
-                                session.options.set(s.option, s.value) catch {};
+                                session.options.set(s.option, s.value) catch |err| std.log.warn("set option {s} failed: {any}", .{ s.option, err });
                             }
                         }
                     }

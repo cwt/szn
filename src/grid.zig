@@ -411,11 +411,16 @@ pub const Grid = struct {
             var old_top = self.getLineMut(0).*;
             old_top.dirty = false;
             var new_line = GridLine{};
+            errdefer new_line.deinit(self.allocator);
             try resizeCellsExact(&new_line.cells, self.allocator, self.width);
             @memset(new_line.cells.items, Cell.empty());
+            // Append BEFORE installing new_line/rotating: if the append
+            // fails, the grid is untouched and errdefer frees new_line
+            // (bug #638; previously old_top's cells leaked and the grid
+            // lost its top line on the error path).
+            try self.history.append(self.allocator, old_top);
             self.getLineMut(0).* = new_line;
             self.start_index = (self.start_index + 1) % self.height;
-            try self.history.append(self.allocator, old_top);
             self.history_count += 1;
         } else if (self.history_count < self.history_limit and self.history_count < self.history.items.len) {
             const insert_idx = if (self.history.items.len > 0) (self.history_start + self.history_count) % self.history.items.len else 0;
@@ -437,13 +442,16 @@ pub const Grid = struct {
             // or physically full history_count == history.items.len, bug #494).
             // The oldest line at history_start is being evicted.
             const oldest_idx = self.history_start;
-            self.notifyEvict(self.history.items[oldest_idx].cells.items);
 
             // Recycle the evicted line's cells buffer for the new line at bottom of screen.
             var recycled = self.history.items[oldest_idx];
             if (recycled.cells.items.len != self.width) {
                 try resizeCellsExact(&recycled.cells, self.allocator, self.width);
             }
+            // Notify only once the resize has succeeded and the eviction is
+            // committed below: notifying before a fallible resize decremented
+            // sixel refcounts for a line that was never evicted (bug #638).
+            self.notifyEvict(self.history.items[oldest_idx].cells.items);
             @memset(recycled.cells.items, Cell.empty());
             recycled.wrapped = false;
             recycled.dirty = true;
@@ -2914,6 +2922,72 @@ test "Grid.scrollUp takes eviction path when ring is physically full — bug #49
 
     // 3. history_count remained at 5 (did not erroneously increment past items.len)
     try testing.expectEqual(@as(usize, 5), grid.history_count);
+}
+
+test "Grid.scrollUp failed history append leaves grid untouched and leaks nothing — bug #638" {
+    var grid = try Grid.initWithLimit(testing.allocator, 10, 2, 10);
+    defer grid.deinit();
+    grid.writeChar(0, 0, 'A');
+
+    // Fail the SECOND allocation inside scrollUp: resizeCellsExact for the
+    // fresh line is the first, history.append is the second.
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 1 });
+    const orig_alloc = grid.allocator;
+    grid.allocator = failing.allocator();
+    defer grid.allocator = orig_alloc;
+    try testing.expectError(error.OutOfMemory, grid.scrollUp());
+    grid.allocator = orig_alloc;
+
+    // Grid untouched: no history entry, top line intact, no rotation. The
+    // testing allocator's leak check proves the fresh line was freed.
+    try testing.expectEqual(@as(usize, 0), grid.historyLen());
+    try testing.expectEqual(@as(u21, 'A'), grid.getCell(0, 0).char);
+    try testing.expectEqual(@as(u32, 0), grid.start_index);
+}
+
+test "Grid.scrollUp does not notify eviction when recycled resize fails — bug #638" {
+    var grid = try Grid.initWithLimit(testing.allocator, 10, 2, 2);
+    defer grid.deinit();
+
+    // Fill the history ring (limit 2): the next scrollUp takes the
+    // ring-full eviction branch.
+    for (0..2) |i| {
+        grid.writeChar(0, 0, @intCast('0' + i));
+        try grid.scrollUp();
+    }
+    try testing.expectEqual(@as(usize, 2), grid.history_count);
+
+    // Force the recycled (oldest) line to need a fresh allocation on the
+    // next scrollUp by dropping its cells buffer.
+    const oldest_idx = grid.history_start;
+    grid.history.items[oldest_idx].deinit(testing.allocator);
+    grid.history.items[oldest_idx].cells = .empty;
+
+    var evicted_count: usize = 0;
+    grid.on_line_evict_ctx = &evicted_count;
+    grid.on_line_evict = struct {
+        fn evict(ctx: *anyopaque, cells: []const Cell) void {
+            const count: *usize = @ptrCast(@alignCast(ctx));
+            count.* += 1;
+            _ = cells;
+        }
+    }.evict;
+
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    const orig_alloc = grid.allocator;
+    grid.allocator = failing.allocator();
+    defer grid.allocator = orig_alloc;
+    try testing.expectError(error.OutOfMemory, grid.scrollUp());
+    grid.allocator = orig_alloc;
+
+    // The eviction never committed, so it must not have been notified:
+    // a decrement here would double-release the refcount when the line
+    // is evicted for real.
+    try testing.expectEqual(@as(usize, 0), evicted_count);
+
+    // A subsequent successful scrollUp notifies exactly once.
+    try grid.scrollUp();
+    try testing.expectEqual(@as(usize, 1), evicted_count);
 }
 
 test "forceReflowCursor Tier A is zero-alloc and preserves trailing BCE cells when no line is wrapped" {

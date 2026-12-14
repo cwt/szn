@@ -1860,7 +1860,7 @@ pub const Screen = struct {
         // If currently on the alt screen, leave it first so the saved main
         // grid is restored rather than destroyed (bug #546).
         if (self.mode.alt_screen) {
-            self.useAltScreen(false) catch {};
+            self.useAltScreen(false) catch |err| std.log.warn("resetHard: leaving alt screen failed: {any}", .{err});
         }
         self.cursor = .{};
         self.saved_cursor = null;

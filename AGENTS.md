@@ -36,6 +36,13 @@ exists in both releases, and put anything genuinely version-specific in
 ### Comptime
 - Generate command tables, key binding tables, and option definitions at comptime.
 - Use `inline for` for dispatch loops instead of function pointer tables.
+  Documented exception: `CmdEntry.exec` in `src/cmd/cmd.zig` is a function
+  pointer carried in the command table, dispatched directly after `lookup()`
+  has already resolved the entry by name — a comptime `inline for` rescan at
+  exec time was measured as pure overhead and removed (bug #476; original
+  bug #335 superseded, see bug #640). New dispatch tables should still
+  prefer `inline for`; do not copy the exception without the same
+  already-resolved-entry justification.
 - Comptime is for *generation*, not for logic.
 
 ### Terminal Handling
