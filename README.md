@@ -97,9 +97,9 @@ terminal is likely expanding VS16 sequences to 2 cells while szn is in standard
 set -g variation-selector-always-wide on
 ```
 
-### Thai & Lao Script: SARA AM (ำ / ຳ) Display Recommendations
+### Thai & Lao Script: SARA AM (-ำ/-ຳ) Display Recommendations
 
-Thai and Lao typography in terminal emulators presents unique challenges, particularly with the spacing vowels **Thai SARA AM** (`U+0E33` ำ) and **Lao SARA AM** (`U+0EB3` ຳ), whose upper circle (NIKKAHIT / NIKHAHIT ํ / ໍ) visually attaches backward over the preceding base consonant:
+Thai and Lao typography in terminal emulators presents unique challenges, particularly with the spacing vowels **Thai SARA AM** (`U+0E33` -ำ) and **Lao SARA AM** (`U+0EB3` -ຳ), whose upper circle (Thai Nikkahit  ํ / Lao Niggahita ໍ ) visually attaches backward over the preceding base consonant:
 
 - **Kitty 0.49.1+ with `Tlwg Typo`**:
   Using Kitty 0.49.1 (or newer) with the **`Tlwg Typo`** font from [fonts-tlwg](https://github.com/tlwg/fonts-tlwg) combined with `szn` provides proper Thai and Lao text shaping and eliminates font shaper cluster teardown:
