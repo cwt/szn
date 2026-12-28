@@ -1108,6 +1108,28 @@ pub const Display = struct {
         try emit.flush(self, &out_buf, &out_len);
     }
 
+    /// Emit printable UTF-8 text into the single status row, skipping C0/C1
+    /// controls (especially LF/CR/ESC, bug #645) and stopping before a wide
+    /// codepoint would cross `self.sx`. `col` is updated by display width so
+    /// the trailing space-run padding fills the row exactly.
+    fn emitStatusText(self: Display, text: []const u8, col: *u32) Error!void {
+        var i: usize = 0;
+        while (i < text.len) {
+            const cp_len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+            if (i + cp_len > text.len) break;
+            const cp = std.unicode.utf8Decode(text[i .. i + cp_len]) catch {
+                i += 1;
+                continue;
+            };
+            const is_control = cp < 0x20 or (cp >= 0x7f and cp <= 0x9f);
+            const w: u32 = if (is_control) 1 else @import("../char_width.zig").charWidth(cp);
+            if (col.* > self.sx -| w) break;
+            try self.writeBytes(if (is_control) " " else text[i .. i + cp_len]);
+            col.* += w;
+            i += cp_len;
+        }
+    }
+
     fn renderStatusBar(
         self: Display,
         status_line: ?[]const u8,
@@ -1142,17 +1164,9 @@ pub const Display = struct {
             } else ":: ";
             try self.writeBytes(prompt);
             col += @intCast(prompt.len);
-            const max_len = self.sx;
-            const display_len = @min(command_buf.len, max_len -| col);
-            if (display_len > 0) {
-                try self.writeBytes(command_buf[0..display_len]);
-                col += display_len;
-            }
+            try self.emitStatusText(command_buf, &col);
         } else if (message) |msg| {
-            const max_len = self.sx;
-            const display_len = @min(msg.len, max_len);
-            try self.writeBytes(msg[0..display_len]);
-            col = display_len;
+            try self.emitStatusText(msg, &col);
         } else if (status_line) |line| {
             try self.writeBytes(line);
             const vlen = if (std.mem.indexOfScalar(u8, line, 0x1b) == null)
@@ -3019,4 +3033,30 @@ test "renderAll preserves row-granular dirty flags across split borders and bord
     capture_buf.clearRetainingCapacity();
     try disp.renderAll(allocator, &bounds, p2, "s", &wins, &win, win.layout.root, theme, null, false, "", 0, false, false, null, false);
     try testing.expectEqual(theme.pane_active_border_fg, last_cells.items[5 * 21 + 13].fg);
+}
+
+test "renderStatusBar strips control characters from message — bug #645" {
+    const allocator = testing.allocator;
+    var capture_buf: std.ArrayList(u8) = .empty;
+    defer capture_buf.deinit(allocator);
+
+    const display = Display{
+        .fd = -1,
+        .sx = 40,
+        .sy = 24,
+        .capture = &capture_buf,
+        .capture_allocator = allocator,
+    };
+
+    try display.renderStatusBar("hi", Colour.default_(), Colour.default_(), "one\ntwo\r\x1b[31mthree", false, "", 0, false);
+
+    // No raw LF/CR may reach the status row: those produced the staircase and
+    // scrolled the terminal outside the diff renderer's last_cells state. The
+    // message's injected ESC must not become a live SGR sequence either.
+    for (capture_buf.items) |ch| {
+        try testing.expect(ch != '\n' and ch != '\r');
+    }
+    try testing.expectEqual(std.mem.indexOf(u8, capture_buf.items, "\x1b[31m"), null);
+    // Controls became spaces; the single-line text fits with padding.
+    try testing.expect(std.mem.indexOf(u8, capture_buf.items, "one two  [31mthree") != null);
 }

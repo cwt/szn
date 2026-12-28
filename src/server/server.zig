@@ -450,12 +450,95 @@ pub const Server = struct {
         return io.currentMillis();
     }
 
+    /// Replace C0/C1 controls (including LF/CR/ESC) with spaces and copy valid
+    /// UTF-8 codepoints verbatim. Status messages occupy a single terminal row;
+    /// raw newlines in `message` produced the staircase and permanent screen
+    /// corruption of bug #645.
+    fn sanitizeStatusText(allocator: std.mem.Allocator, msg: []const u8) ![]const u8 {
+        const max_bytes: usize = 4096;
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.ensureTotalCapacity(allocator, @min(msg.len, max_bytes));
+        var i: usize = 0;
+        while (i < msg.len and out.items.len < max_bytes) {
+            const cp_len = std.unicode.utf8ByteSequenceLength(msg[i]) catch 1;
+            if (i + cp_len > msg.len) break;
+            const cp = std.unicode.utf8Decode(msg[i .. i + cp_len]) catch {
+                if (out.items.len + 1 > max_bytes) break;
+                try out.append(allocator, ' ');
+                i += 1;
+                continue;
+            };
+            const piece: []const u8 = if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f))
+                " "
+            else
+                msg[i .. i + cp_len];
+            if (out.items.len + piece.len > max_bytes) break;
+            try out.appendSlice(allocator, piece);
+            i += cp_len;
+        }
+        return out.toOwnedSlice(allocator);
+    }
+
+    /// Show multi-line command output in a read-only scrollable modal view on
+    /// the active pane (tmux's view/copy mode behaviour). Returns false when
+    /// there is no active pane, a modal is already open, or allocation fails;
+    /// the caller then falls back to the (sanitized) status message.
+    fn showCommandOutput(self: *Server, output: []const u8) bool {
+        const choose_mod = @import("../choose.zig");
+        const session = self.activeSession() orelse return false;
+        const window = session.active_window orelse return false;
+        const pane = window.active_pane orelse return false;
+        if (pane.choose_mode.active) return false;
+
+        const alloc = pane.screen.grid.allocator;
+        var clean_lines: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (clean_lines.items) |line| alloc.free(line);
+            clean_lines.deinit(alloc);
+        }
+
+        var lines = std.mem.splitScalar(u8, output, '\n');
+        while (lines.next()) |raw| {
+            const clean = sanitizeStatusText(alloc, std.mem.trim(u8, raw, "\r")) catch return false;
+            clean_lines.append(alloc, clean) catch return false;
+        }
+        // Drop empty lines produced by the trailing newline of command output.
+        while (clean_lines.items.len > 0 and clean_lines.items[clean_lines.items.len - 1].len == 0) {
+            _ = clean_lines.pop();
+        }
+        if (clean_lines.items.len == 0) return false;
+
+        var items: std.ArrayList(choose_mod.ChooseItem) = .empty;
+        defer items.deinit(alloc);
+        for (clean_lines.items) |line| {
+            items.append(alloc, .{ .name = line, .data = "" }) catch return false;
+        }
+
+        pane.saveGrid() catch |err| {
+            std.log.warn("saveGrid failed: {any}", .{err});
+            return false;
+        };
+        pane.choose_mode.enter(alloc, items.items) catch |err| {
+            std.log.warn("choose_mode.enter failed: {any}", .{err});
+            return false;
+        };
+        pane.choose_mode.target = .command_output;
+        pane.choose_mode.renderIntoGrid(&pane.screen.grid);
+        pane.dirty = true;
+        self.dirty = true;
+        return true;
+    }
+
     pub fn setMessage(self: *Server, msg: []const u8) !void {
         // bug #285: dupe the new message BEFORE freeing the old one. If dupe
         // fails, self.message still points at the previous (still-live)
         // allocation; freeing first and failing would leave a dangling pointer
         // that clearMessage()/renderToDisplayClient() would then use/free.
-        const new_message = try self.allocator.dupe(u8, msg);
+        // bug #645: sanitize away control characters so the message is always
+        // a single print-safe status row.
+        const new_message = try sanitizeStatusText(self.allocator, msg);
+        errdefer self.allocator.free(new_message);
         if (self.message) |m| self.allocator.free(m);
         self.message = new_message;
         self.message_time = currentMillis();
@@ -1862,7 +1945,12 @@ pub const Server = struct {
                                         var result = dispatch.dispatchCommand(self.allocator, self, cmd);
                                         defer result.deinit();
                                         if (result.response_type == .ready or result.response_type == .err) {
-                                            if (result.data.len > 0) self.setMessage(result.data) catch |err| std.log.warn("setMessage failed: {any}", .{err});
+                                            if (result.data.len > 0) {
+                                                const has_lines = std.mem.indexOfScalar(u8, result.data, '\n') != null;
+                                                if (!has_lines or !self.showCommandOutput(result.data)) {
+                                                    self.setMessage(result.data) catch |err| std.log.warn("setMessage failed: {any}", .{err});
+                                                }
+                                            }
                                         }
                                         if (self.sessions.items.len == 0) {
                                             std.log.info("no sessions left, stopping server loop", .{});
@@ -7003,6 +7091,51 @@ test "setMessage preserves old message on allocation failure — bug #285" {
     server.allocator = saved_allocator;
     server.clearMessage();
     try testing.expect(server.message == null);
+}
+
+test "setMessage sanitizes control characters — bug #645" {
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    try server.setMessage("first\nsecond\r\x1b[31m");
+    const msg = server.message.?;
+    try testing.expectEqual(std.mem.indexOfScalar(u8, msg, '\n'), null);
+    try testing.expectEqual(std.mem.indexOfScalar(u8, msg, '\r'), null);
+    try testing.expectEqual(std.mem.indexOfScalar(u8, msg, 0x1b), null);
+    try testing.expect(std.mem.indexOf(u8, msg, "first second") != null);
+}
+
+test "showCommandOutput opens read-only scrollable view and restores pane — bug #644" {
+    const choose_mod = @import("../choose.zig");
+    var server = try Server.init(testing.allocator);
+    defer server.deinit();
+
+    const s = try server.newSession("output-view", 80, 24);
+    const win = s.active_window.?;
+    const pane = win.active_pane.?;
+    try pane.writeStr("live shell text");
+
+    try testing.expect(server.showCommandOutput("option-a 1\noption-b 2\noption-c 3\n"));
+    try testing.expect(pane.choose_mode.active);
+    try testing.expectEqual(choose_mod.ChooseTarget.command_output, pane.choose_mode.target);
+    try testing.expectEqual(@as(usize, 3), pane.choose_mode.items.items.len);
+    try testing.expectEqualStrings("option-a 1", pane.choose_mode.items.items[0].name);
+    try testing.expectEqualStrings("option-c 3", pane.choose_mode.items.items[2].name);
+    try testing.expect(pane.saved_grid != null);
+    // Rendered view must contain no raw control characters that could move
+    // the terminal cursor (the ladder of bug #645).
+    for (pane.screen.grid.lines.items) |line| {
+        for (line.cells.items) |cell| {
+            try testing.expect(cell.char == 0 or (cell.char >= 0x20 and cell.char != 0x7f));
+        }
+    }
+
+    // Enter does not select a line; q dismisses and restores the live grid.
+    try testing.expectEqual(choose_mod.ChooseMode.Action.consumed, pane.choose_mode.handleKey(Key{ .special = .{ .key = .enter } }));
+    try testing.expectEqual(choose_mod.ChooseMode.Action.cancelled, pane.choose_mode.handleKey(Key{ .char = .{ .code = 'q' } }));
+    pane.choose_mode.clear(pane.screen.grid.allocator);
+    pane.restoreSavedGrid();
+    try testing.expectEqual(@as(u21, 'l'), pane.screen.grid.getCell(0, 0).char);
 }
 
 test "processInput does not drop keystrokes trailing search mode entry — bug #409" {

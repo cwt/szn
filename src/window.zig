@@ -224,6 +224,10 @@ pub const Pane = struct {
     const FEED_PTY_MAX_READS: usize = 64;
 
     pub fn feedPty(self: *Pane) Error!void {
+        // A modal view (choose list or command output, bugs #477/#644) owns
+        // screen.grid; live PTY output must not overwrite it until the view
+        // is dismissed and restoreSavedGrid() returns the live content.
+        if (self.choose_mode.active) return;
         const pty = &(self.pty orelse return);
         const parser = self.getParser();
         var buf: [8192]u8 = undefined;
