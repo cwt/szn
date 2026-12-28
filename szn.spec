@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           szn
-Version:        0.14.3
+Version:        0.14.4
 Release:        1%{?dist}
 Summary:        Modern terminal multiplexer rewritten in Zig
 
@@ -56,6 +56,9 @@ XDG_RUNTIME_DIR=$(mktemp -d) %zig_test
 %{_bindir}/szn
 
 %changelog
+* Mon Dec 28 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.4-1
+- Release v0.14.4: multi-line command output from command-prompt (show-options, list-keys, show-messages) now opens a read-only scrollable view with q/Escape dismissal instead of being truncated into the status line (#644); status messages are sanitized and width-clamped so raw LF/ESC can no longer produce staircase output or permanent screen corruption (#645)
+
 * Mon Dec 14 2026 Szn Maintainers <cwt@users.noreply.github.com> - 0.14.3-1
 - Release v0.14.3: in-place Screen.init/Pane.init eliminating the dangling grid eviction context (#636) and restoreSavedGrid eviction rebind (#637); full closed-bug re-audit residuals — Grid.scrollUp OOM leak/premature evict notify (#638), catch{} logging restoration (#639), CmdEntry dispatch exception documented (#640); detach write loop (#641), AutoHashMapUnmanaged conversion (#642), layout depth cap (#643)
 

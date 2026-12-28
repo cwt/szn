@@ -77,8 +77,8 @@ Nested szn is blocked (env `SZN` set → `detectNested` returns true).
 `src/test.zig` is a **comptime aggregator** that `@import`s every module so
 their top-level `test {}` blocks compile into one test binary (see the
 `b.addTest` call in `build.zig`). There is no separate `tests/` directory —
-tests live next to the code they cover. As of 2026-12-14 the suite is
-**1,214 passing tests** (1,214 total; `detectNested` self-skips when run inside szn), all passing on a clean tree under both Zig 0.16.0 and 0.17.1
+tests live next to the code they cover. As of 2026-12-28 the suite is
+**1,218 passing tests** (1,218 total; `detectNested` self-skips when run inside szn), all passing on a clean tree under both Zig 0.16.0 and 0.17.1
 (`-Doptimize=ReleaseFast`, fresh cache).
 
 ```bash

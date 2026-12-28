@@ -7,7 +7,7 @@ sources:
   - docs/releases/
 verified: machine-confirmed
 tags: [releases, changelog, index]
-timestamp: 2026-12-14T15:07:26Z
+timestamp: 2026-12-28T08:34:25Z
 ---
 
 # Releases
@@ -36,3 +36,4 @@ timestamp: 2026-12-14T15:07:26Z
 - [v0.14.1](v0.14.1.md)
 - [v0.14.2](v0.14.2.md)
 - [v0.14.3](v0.14.3.md)
+- [v0.14.4](v0.14.4.md)
